@@ -9,7 +9,7 @@ import re
 import subprocess
 import wave
 import edge_tts
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 OUTPUT_FILE = "final_shorts.mp4"
 W, H = 1080, 1920
@@ -54,29 +54,58 @@ def get_audio_duration(audio_path: str) -> float:
     return float(subprocess.check_output(cmd).decode().strip())
 
 
-def resolve_scene_image(image_key: str) -> Image.Image | None:
-    if not image_key:
-        return None
-    candidates = [
-        image_key,
-        os.path.join("assets", image_key),
-    ]
-    base_no_ext = os.path.splitext(image_key)[0]
-    for ext in (".jpg", ".jpeg", ".png", ".webp"):
-        candidates.append(base_no_ext + ext)
-        candidates.append(os.path.join("assets", os.path.basename(base_no_ext) + ext))
+def load_and_fit_image(path: str) -> Image.Image:
+    img = Image.open(path).convert("RGBA")
+    src_w, src_h = img.size
+    scale = max(W / src_w, H / src_h)
+    new_w, new_h = int(round(src_w * scale)), int(round(src_h * scale))
+    img = img.resize((new_w, new_h), RESAMPLE_LANCZOS)
+    left = (new_w - W) // 2
+    top = (new_h - H) // 2
+    return img.crop((left, top, left + W, top + H))
 
-    for path in candidates:
-        if os.path.exists(path):
-            img = Image.open(path).convert("RGBA")
-            src_w, src_h = img.size
-            scale = max(W / src_w, H / src_h)
-            new_w, new_h = int(round(src_w * scale)), int(round(src_h * scale))
-            img = img.resize((new_w, new_h), RESAMPLE_LANCZOS)
-            left = (new_w - W) // 2
-            top = (new_h - H) // 2
-            return img.crop((left, top, left + W, top + H))
-    return None
+
+def discover_all_scene_images(scenes: list):
+    """Hem assets/ hem ana klasörde scene_1..4 veya yüklenen görselleri otomatik bulur."""
+    valid_exts = (".jpg", ".jpeg", ".png", ".webp")
+    fallback_pool = []
+    for folder in ("assets", "."):
+        if os.path.isdir(folder):
+            for fname in sorted(os.listdir(folder)):
+                if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
+                    fallback_pool.append(os.path.join(folder, fname))
+
+    print("Depoda bulunan görseller:", fallback_pool)
+
+    for idx, sc in enumerate(scenes):
+        img_key = sc.get("image", f"scene_{idx + 1}.jpg")
+        base_no_ext = os.path.splitext(os.path.basename(img_key))[0]
+        candidates = [
+            img_key,
+            os.path.join("assets", img_key),
+            os.path.basename(img_key),
+        ]
+        for ext in valid_exts:
+            candidates.append(os.path.join("assets", base_no_ext + ext))
+            candidates.append(base_no_ext + ext)
+            candidates.append(os.path.join("assets", f"scene_{idx + 1}{ext}"))
+            candidates.append(f"scene_{idx + 1}{ext}")
+
+        found_path = None
+        for cand in candidates:
+            if os.path.exists(cand):
+                found_path = cand
+                break
+
+        if found_path is None and idx < len(fallback_pool):
+            found_path = fallback_pool[idx]
+
+        if found_path is not None:
+            print(f"Sahne {idx + 1} görseli yüklendi -> {found_path}")
+            sc["_bg_img"] = load_and_fit_image(found_path)
+        else:
+            print(f"UYARI: Sahne {idx + 1} için görsel bulunamadı!")
+            sc["_bg_img"] = None
 
 
 def build_clean_subtitle_groups(word_events: list, max_chars: int = 20) -> list:
@@ -427,12 +456,11 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
     if bg_img is not None:
         base = bg_img.copy()
     else:
-        base = Image.new("RGBA", (W, H), (11, 16, 30, 255))
+        base = Image.new("RGBA", (W, H), (14, 22, 42, 255))
 
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
 
-    # Üst altyazı ve HUD kartı için hafif okunabilirlik gölgesi
     for band_y in range(0, 560, 10):
         alpha_g = int(125 * (1.0 - band_y / 560.0))
         ov_draw.rectangle([0, band_y, W, band_y + 10], fill=(6, 10, 20, alpha_g))
@@ -442,14 +470,12 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
         draw_hud_card(ov_draw, t, scene, 560, 1340, show_pointer=True)
 
     elif stype == "engine":
-        # Nabız gibi parlayan mavi boost ışığı + hız çizgileri
         pulse_a = int(32 + 24 * math.sin(t * 18.0))
         ov_draw.ellipse([180, 1020, 880, 1520], fill=(56, 189, 248, pulse_a))
         draw_anime_speed_lines(ov_draw, t, intensity=1.2, tint=(56, 189, 248))
         draw_hud_card(ov_draw, t, scene, 560, 1260, show_pointer=True)
 
     elif stype == "dyno":
-        # Canlı yükselen 1,000+ WHP telemetri göstergesi
         prog = min(1.0, elapsed / 1.4)
         hp_val = int(276 + (1040 - 276) * (prog ** 0.75) + math.sin(t * 35.0) * 14)
         gx, gy = 855, 865
@@ -460,7 +486,6 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
         ov_draw.text((gx - 68, gy - 26), f"{hp_val}", font=FONT_GAUGE, fill=(255, 255, 255, 255))
         ov_draw.text((gx - 52, gy + 24), "WHP DYNO", font=FONT_TAG, fill=(52, 211, 153, 255))
 
-        # Egzoz alevi parlaması
         flame_a = int(45 + 35 * math.sin(t * 42.0))
         ov_draw.ellipse([20, 1340, 290, 1540], fill=(251, 146, 60, flame_a))
         draw_hud_card(ov_draw, t, scene, gx - 128, gy, show_pointer=True)
@@ -481,7 +506,6 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    # Dinamik anime kamera yakınlaşması + yol titreşimi + geçiş sarsıntısı
     zoom = 1.02 + min(0.085, elapsed * 0.022)
     inv_z = 1.0 / zoom
     px, py = W * 0.5, H * 0.66
@@ -568,13 +592,7 @@ async def main():
 
     duration = get_audio_duration(audio_path)
     scenes = resolve_scene_timings(data.get("scenes", []), word_events, duration)
-
-    for idx, sc in enumerate(scenes):
-        img_name = sc.get("image", f"scene_{idx + 1}.jpg")
-        loaded = resolve_scene_image(img_name)
-        if loaded is None:
-            print(f"Uyarı: {img_name} bulunamadı, koyu arka plan kullanılacak.")
-        sc["_bg_img"] = loaded
+    discover_all_scene_images(scenes)
 
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.25, scenes)
