@@ -1,13 +1,12 @@
 {
   "voice": "en-US-ChristopherNeural",
   "rate": "+10%",
-  "car_color": [220, 42, 48],
   "narration": "In 1993, Toyota built an engine that embarrassed million-dollar supercars. On paper, the Supra Mark Four made 276 horsepower. Inside, its twin-turbo 2JZ could handle over 1,000 horsepower on stock parts, becoming a street racing legend.",
   "scenes": [
     {
       "start": 0.0,
       "type": "chase",
-      "theme": "sunset",
+      "image": "scene_1.jpg",
       "sfx": "whoosh",
       "shake": false,
       "tag": "1993 JDM ICON",
@@ -18,6 +17,7 @@
     {
       "trigger_word": "made",
       "type": "engine",
+      "image": "scene_2.jpg",
       "sfx": "turbo",
       "shake": true,
       "tag": "ENGINE X-RAY",
@@ -26,8 +26,9 @@
       "accent": [56, 189, 248]
     },
     {
-      "trigger_word": "1,000",
+      "trigger_word": "handle",
       "type": "dyno",
+      "image": "scene_3.jpg",
       "sfx": "dyno",
       "shake": true,
       "tag": "DYNO TEST",
@@ -38,6 +39,7 @@
     {
       "trigger_word": "legend",
       "type": "impact",
+      "image": "scene_4.jpg",
       "sfx": "slam",
       "shake": true,
       "stamp": "LEGEND!",
