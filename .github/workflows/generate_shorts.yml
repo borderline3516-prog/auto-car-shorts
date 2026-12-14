@@ -1,0 +1,39 @@
+name: Generate Car YouTube Shorts
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-shorts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu çek
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: FFmpeg ve fontları kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-liberation
+
+      - name: Python kütüphanelerini kur
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Shorts videosunu üret
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: |
+          python make_shorts.py
+
+      - name: Üretilen MP4 dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-shorts-video
+          path: final_shorts.mp4
