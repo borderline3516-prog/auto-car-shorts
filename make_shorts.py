@@ -5,10 +5,11 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 import wave
 import edge_tts
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 OUTPUT_FILE = "final_shorts.mp4"
 W, H = 1080, 1920
@@ -32,6 +33,7 @@ FONT_STAMP = load_font(76)
 FONT_TITLE = load_font(44)
 FONT_SUB = load_font(29)
 FONT_TAG = load_font(24)
+FONT_GAUGE = load_font(36)
 
 
 def format_ass_time(seconds: float) -> str:
@@ -49,6 +51,35 @@ def get_audio_duration(audio_path: str) -> float:
         "-of", "default=noprint_wrappers=1:nokey=1", audio_path
     ]
     return float(subprocess.check_output(cmd).decode().strip())
+
+
+def build_clean_subtitle_groups(word_events: list, max_chars: int = 20) -> list:
+    groups = []
+    current = []
+
+    for ev in word_events:
+        w_clean = ev["word"].strip()
+        if not w_clean:
+            continue
+
+        if not current:
+            current.append(ev)
+        else:
+            candidate_text = " ".join(x["word"].strip() for x in current) + " " + w_clean
+            prev_ev = current[-1]
+            pause_gap = ev["start"] - prev_ev["end"]
+            prev_has_punct = prev_ev["word"].strip().endswith((".", ",", "!", "?", ";", ":"))
+
+            if len(candidate_text) > max_chars or len(current) >= 3 or prev_has_punct or pause_gap >= 0.16:
+                groups.append(current)
+                current = [ev]
+            else:
+                current.append(ev)
+
+    if current:
+        groups.append(current)
+
+    return groups
 
 
 async def generate_tts_and_ass(text: str, voice: str, rate: str, audio_path: str, ass_path: str) -> list:
@@ -105,19 +136,41 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Liberation Sans,74,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,8,60,60,185,1
+Style: Default,Liberation Sans,64,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,5,2,8,50,50,150,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+    groups = build_clean_subtitle_groups(word_events, max_chars=20)
     lines = []
-    chunk_size = 3
-    for i in range(0, len(word_events), chunk_size):
-        group = word_events[i:i + chunk_size]
-        start_t = format_ass_time(group[0]["start"])
-        end_t = format_ass_time(group[-1]["end"] + 0.10)
-        phrase = " ".join(w["word"].upper() for w in group).replace("{", "").replace("}", "").replace("\n", " ")
-        lines.append(f"Dialogue: 0,{start_t},{end_t},Default,,0,0,0,,{phrase}")
+
+    for i, group in enumerate(groups):
+        group_start = group[0]["start"]
+        raw_group_end = group[-1]["end"] + 0.08
+        if i + 1 < len(groups):
+            next_start = groups[i + 1][0]["start"]
+            group_end = max(group_start + 0.08, min(raw_group_end, next_start - 0.01))
+        else:
+            group_end = raw_group_end
+
+        clean_words = [re.sub(r"[{}]", "", w["word"].strip().upper()) for w in group]
+
+        for w_idx, w_ev in enumerate(group):
+            seg_start = group_start if w_idx == 0 else w_ev["start"]
+            if w_idx + 1 < len(group):
+                seg_end = max(seg_start + 0.04, group[w_idx + 1]["start"])
+            else:
+                seg_end = max(seg_start + 0.05, group_end)
+
+            styled_tokens = []
+            for k, tok in enumerate(clean_words):
+                if k == w_idx:
+                    styled_tokens.append(r"{\c&H0000D7FF&}" + tok + r"{\c&H00FFFFFF&}")
+                else:
+                    styled_tokens.append(tok)
+
+            phrase = " ".join(styled_tokens).replace("\n", " ")
+            lines.append(f"Dialogue: 0,{format_ass_time(seg_start)},{format_ass_time(seg_end)},Default,,0,0,0,,{phrase}")
 
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write(ass_header + "\n".join(lines))
@@ -125,10 +178,54 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return word_events
 
 
+def resolve_scene_timings(scenes: list, word_events: list, total_duration: float) -> list:
+    if not scenes:
+        return [{"type": "chase", "start": 0.0, "end": total_duration + 0.5}]
+
+    resolved = [dict(sc) for sc in scenes]
+    resolved[0]["start"] = float(resolved[0].get("start", 0.0))
+
+    for i in range(1, len(resolved)):
+        sc = resolved[i]
+        trig = sc.get("trigger_word", "").strip().lower()
+        min_start = resolved[i - 1]["start"] + 1.2
+        matched_time = None
+
+        if trig and word_events:
+            for ev in word_events:
+                if ev["start"] < min_start:
+                    continue
+                clean_w = re.sub(r"[^a-z0-9\-]", "", ev["word"].lower())
+                if trig in clean_w or clean_w == trig:
+                    matched_time = max(min_start, ev["start"] - 0.14)
+                    break
+
+        if matched_time is not None:
+            sc["start"] = matched_time
+        else:
+            sc["start"] = max(min_start, float(sc.get("start", min_start)))
+
+    for i in range(len(resolved) - 1):
+        resolved[i]["end"] = resolved[i + 1]["start"]
+    resolved[-1]["end"] = total_duration + 0.5
+
+    return resolved
+
+
 def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
     num_samples = int(total_duration * SAMPLE_RATE) + SAMPLE_RATE
     buf = array.array("h", [0] * num_samples)
     rng = random.Random(42)
+
+    for i in range(num_samples):
+        t_sec = i / SAMPLE_RATE
+        rpm_mod = 1.0 + 0.08 * math.sin(2.0 * math.pi * 0.45 * t_sec)
+        hum = (
+            math.sin(2.0 * math.pi * 54.0 * rpm_mod * t_sec) * 0.65
+            + math.sin(2.0 * math.pi * 108.0 * rpm_mod * t_sec) * 0.35
+        )
+        env_all = min(1.0, t_sec / 0.3) * min(1.0, max(0.0, (total_duration - t_sec) / 0.3))
+        buf[i] = int(hum * env_all * 0.075 * 32767)
 
     def add_sample(idx: int, val: float):
         if 0 <= idx < num_samples:
@@ -137,7 +234,7 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
 
     def trigger_whoosh(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
-        length = int(0.34 * SAMPLE_RATE)
+        length = int(0.32 * SAMPLE_RATE)
         lp = 0.0
         for i in range(length):
             p = i / length
@@ -145,27 +242,47 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
             alpha = 0.04 + 0.28 * math.sin(p * math.pi)
             noise = rng.uniform(-1.0, 1.0)
             lp = lp + alpha * (noise - lp)
-            add_sample(s0 + i, lp * env * 0.55)
+            add_sample(s0 + i, lp * env * 0.52)
 
     def trigger_turbo(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
-        spool_len = int(0.55 * SAMPLE_RATE)
+        spool_len = int(0.50 * SAMPLE_RATE)
         phase = 0.0
         for i in range(spool_len):
             p = i / spool_len
-            freq = 1100.0 + 2900.0 * (p ** 1.3)
+            freq = 1150.0 + 2850.0 * (p ** 1.3)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
             env = (p ** 0.8) * (1.0 - max(0.0, (p - 0.85) / 0.15))
-            add_sample(s0 + i, math.sin(phase) * env * 0.24)
+            add_sample(s0 + i, math.sin(phase) * env * 0.22)
 
         bov_start = s0 + spool_len - int(0.04 * SAMPLE_RATE)
-        bov_len = int(0.32 * SAMPLE_RATE)
+        bov_len = int(0.30 * SAMPLE_RATE)
         for i in range(bov_len):
             p = i / bov_len
             env = math.exp(-p * 6.5) * math.sin(min(1.0, p * 12.0) * math.pi * 0.5)
             flutter = 0.65 + 0.35 * math.sin(2.0 * math.pi * 38.0 * (i / SAMPLE_RATE))
             noise = rng.uniform(-1.0, 1.0)
-            add_sample(bov_start + i, noise * env * flutter * 0.55)
+            add_sample(bov_start + i, noise * env * flutter * 0.52)
+
+    def trigger_dyno(t_start: float):
+        s0 = int(t_start * SAMPLE_RATE)
+        rev_len = int(0.95 * SAMPLE_RATE)
+        phase = 0.0
+        for i in range(rev_len):
+            p = i / rev_len
+            freq = 95.0 + 240.0 * (p ** 1.15)
+            phase += 2.0 * math.pi * freq / SAMPLE_RATE
+            env = math.sin(min(1.0, p * 5.0) * math.pi * 0.5) * (1.0 - max(0.0, (p - 0.88) / 0.12))
+            tone = math.sin(phase) * 0.6 + math.sin(phase * 2.0) * 0.3
+            add_sample(s0 + i, tone * env * 0.35)
+
+        for pop_offset in (0.92, 1.06):
+            p0 = s0 + int(pop_offset * SAMPLE_RATE)
+            plen = int(0.11 * SAMPLE_RATE)
+            for i in range(plen):
+                p = i / plen
+                env = math.exp(-p * 18.0)
+                add_sample(p0 + i, rng.uniform(-1.0, 1.0) * env * 0.72)
 
     def trigger_slam(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
@@ -179,16 +296,17 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
             punch = rng.uniform(-1.0, 1.0) * math.exp(-p * 28.0) * 0.5
             add_sample(s0 + i, (math.sin(phase) * 0.85 + punch) * env * 0.78)
 
-    # Sahne geçişlerine otomatik SFX yerleştir
     for idx, sc in enumerate(scenes):
         st = float(sc.get("start", 0.0))
         sfx_kind = sc.get("sfx", "whoosh")
         if idx > 0:
             trigger_whoosh(st)
         if sfx_kind == "turbo":
-            trigger_turbo(st + 0.12)
+            trigger_turbo(st + 0.08)
+        elif sfx_kind == "dyno":
+            trigger_dyno(st + 0.06)
         elif sfx_kind == "slam":
-            trigger_slam(st + 0.05)
+            trigger_slam(st + 0.04)
 
     with wave.open(sfx_path, "wb") as wf:
         wf.setnchannels(1)
@@ -228,7 +346,6 @@ def draw_stickman(
     head_x = sx + 6 * scale
     head_y = sy - 50 * scale
 
-    # Rüzgârda dalgalanan kırmızı atkı
     w1 = math.sin(t * 18.0) * 14 * scale
     w2 = math.cos(t * 15.0) * 18 * scale
     scarf = [
@@ -241,7 +358,6 @@ def draw_stickman(
     ]
     draw.polygon(scarf, fill=(235, 45, 45, 255), outline=(12, 15, 22, 255), width=max(2, int(4 * scale)))
 
-    # Bacaklar
     w_leg_out = max(4, int(15 * scale))
     w_leg_in = max(2, int(8 * scale))
     if pose == "walk":
@@ -255,8 +371,7 @@ def draw_stickman(
             draw.line([(hip_x, hy), (kx, ky), (fx, fy)], fill=(245, 248, 255, 255), width=w_leg_in)
             draw.line([(fx - 5 * scale, fy), (fx + 16 * scale, fy)], fill=(235, 45, 45, 255), width=max(3, int(9 * scale)))
     elif pose == "surf":
-        # Geniş denge duruşu (drift sırasında)
-        for side, spread in ((-1, -34 * scale), (1, 38 * scale)):
+        for spread in (-34 * scale, 38 * scale):
             fx = hip_x + spread
             fy = roof_y
             kx = hip_x + spread * 0.65
@@ -274,15 +389,13 @@ def draw_stickman(
             draw.line([(hip_x, hy), (kx, ky), (fx, fy)], fill=(245, 248, 255, 255), width=w_leg_in)
             draw.line([(fx - 5 * scale, fy), (fx + 16 * scale, fy)], fill=(235, 45, 45, 255), width=max(3, int(9 * scale)))
 
-    # Gövde
     draw.line([(hip_x, hy), (sx, sy)], fill=(12, 15, 22, 255), width=max(5, int(17 * scale)))
     draw.line([(hip_x, hy), (sx, sy)], fill=(245, 248, 255, 255), width=max(3, int(10 * scale)))
 
-    # Kollar
     gw = math.sin(t * 11.0) * 12 * scale
     if pose == "point_engine":
-        r_elb = (sx + 46 * scale, sy + 28 * scale)
-        r_hnd = (sx + 96 * scale, sy + 64 * scale + gw * 0.4)
+        r_elb = (sx + 54 * scale, sy + 36 * scale)
+        r_hnd = (sx + 114 * scale, sy + 82 * scale + gw * 0.35)
         l_elb = (sx - 34 * scale, sy - 20 * scale)
         l_hnd = (sx - 48 * scale, sy - 64 * scale + gw)
     elif pose == "surf":
@@ -295,6 +408,11 @@ def draw_stickman(
         r_hnd = (sx + 66 * scale, sy - 86 * scale + gw)
         l_elb = (sx - 42 * scale, sy - 34 * scale)
         l_hnd = (sx - 66 * scale, sy - 86 * scale - gw)
+    elif pose == "dyno_tune":
+        r_elb = (sx + 48 * scale, sy - 28 * scale)
+        r_hnd = (sx + 74 * scale, sy - 76 * scale + gw * 0.7)
+        l_elb = (sx - 30 * scale, sy + 14 * scale)
+        l_hnd = (sx + 18 * scale, sy + 20 * scale)
     else:
         r_elb = (sx + 44 * scale, sy - 4 * scale)
         r_hnd = (sx + 84 * scale, sy - 22 * scale + gw)
@@ -309,7 +427,6 @@ def draw_stickman(
         hr = 7 * scale
         draw.ellipse([hnd[0] - hr, hnd[1] - hr, hnd[0] + hr, hnd[1] + hr], fill=(245, 248, 255, 255), outline=(12, 15, 22, 255), width=max(2, int(3 * scale)))
 
-    # Kafa ve Yüz
     hr = 36 * scale
     draw.ellipse([head_x - hr, head_y - hr, head_x + hr, head_y + hr], fill=(248, 250, 255, 255), outline=(12, 15, 22, 255), width=max(3, int(5 * scale)))
     er = 4.5 * scale
@@ -326,7 +443,7 @@ def draw_stickman(
         draw.arc([head_x + 6 * scale, head_y + 3 * scale, head_x + 24 * scale, head_y + 15 * scale], start=10, end=170, fill=(12, 15, 22, 255), width=max(2, int(3 * scale)))
 
 
-def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict, tx: float, ty: float):
+def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict, tx: float, ty: float, show_pointer: bool = True):
     title = scene.get("title", "")
     if not title:
         return
@@ -354,7 +471,9 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict, tx: float
     ov_draw.text((x0 + 42, y0 + 50), title.upper(), font=FONT_TITLE, fill=(255, 255, 255, af))
     ov_draw.text((x0 + 42, y0 + 106), scene.get("subtitle", ""), font=FONT_SUB, fill=(205, 220, 245, af))
 
-    # Kırıklı pointer çizgisi
+    if not show_pointer:
+        return
+
     sx, sy = x0 + card_w * 0.5, y1
     mx = sx + (tx - sx) * 0.45
     my = sy + 95
@@ -372,6 +491,7 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict, tx: float
 
 def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color: tuple, scene: dict) -> bytes:
     stype = scene.get("type", "chase")
+    theme = scene.get("theme", "night")
     elapsed = max(0.0, t - scene["start"])
 
     base = Image.new("RGBA", (W, H), (11, 16, 30, 255))
@@ -383,7 +503,6 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
     light_roof = tuple(min(255, c + 30) for c in car_color) + (255,)
 
     if stype == "impact":
-        # SAHNE 4: Anime / Manga Radial Impact Arka Planı
         draw.rectangle([0, 0, W, H], fill=(26, 8, 16, 255))
         cx, cy = W // 2, 1080
         num_rays = 36
@@ -396,11 +515,9 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             p2 = (cx + math.cos(a1) * 1600, cy + math.sin(a1) * 1600)
             draw.polygon([(cx, cy), p1, p2], fill=col)
 
-        # Zemin
         draw.rectangle([0, 1460, W, H], fill=(18, 20, 26, 255))
         draw.line([(0, 1460), (W, 1460)], fill=(244, 63, 94, 255), width=6)
 
-        # Kahraman açılı 2.5D GT-R (Ortada büyük)
         dx, dy = -42.0, -32.0
         body_f = [
             (115, 1435 + bob), (120, 1335 + bob), (235, 1322 + bob),
@@ -421,64 +538,126 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             draw.ellipse([wx - 84, wy - 84, wx + 84, wy + 84], fill=(24, 27, 34, 255), outline=(10, 12, 18, 255), width=6)
             draw.ellipse([wx - 52, wy - 52, wx + 52, wy + 52], fill=(185, 195, 210, 255))
 
-        # Tavanda kutlama yapan çöp adam
         roof_y = 1196 + bob
         draw_stickman(draw, t, is_speaking, 495, roof_y - 95, roof_y, 1.05, "celebrate")
 
-        # Ekrana çarpan dev BANNED damgası
-        stamp_scale = max(1.0, 1.45 - elapsed * 2.2)
-        sx0, sy0, sx1, sy1 = 230, 745, 850, 885
-        ov_draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=18, fill=(225, 29, 72, 235), outline=(255, 255, 255, 255), width=7)
-        ov_draw.text((345, 772), "BANNED!", font=FONT_STAMP, fill=(255, 255, 255, 255))
+        stamp_text = scene.get("stamp", "LEGEND!")
+        if stamp_text:
+            sx0, sy0, sx1, sy1 = 230, 745, 850, 885
+            ov_draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=18, fill=(225, 29, 72, 235), outline=(255, 255, 255, 255), width=7)
+            bbox = ov_draw.textbbox((0, 0), stamp_text.upper(), font=FONT_STAMP)
+            tw = bbox[2] - bbox[0]
+            ov_draw.text(((W - tw) // 2, 772), stamp_text.upper(), font=FONT_STAMP, fill=(255, 255, 255, 255))
 
-        draw_hud_card(ov_draw, t, scene, 495, 1180 + bob)
+        draw_hud_card(ov_draw, t, scene, 495, 1180 + bob, show_pointer=not bool(stamp_text))
+
+    elif stype == "dyno":
+        # YENİ SAHNE: Dinamometre (Dyno) Test Kabini & Canlı 1,000+ HP Göstergesi
+        draw.rectangle([0, 0, W, H], fill=(14, 18, 28, 255))
+        # Atölye duvar panelleri ve uyarı şeritleri
+        for wx in range(60, W, 240):
+            draw.rectangle([wx, 220, wx + 180, 1460], fill=(20, 26, 40, 255), outline=(34, 46, 68, 255), width=3)
+        draw.rectangle([0, 1460, W, H], fill=(24, 28, 36, 255))
+
+        # Canlı 1,000+ HP Telemetri Göstergesi (Sağ üst-orta)
+        prog = min(1.0, elapsed / 1.4)
+        hp_val = int(276 + (1040 - 276) * (prog ** 0.75) + math.sin(t * 35.0) * 12)
+        gx, gy = 855, 885
+        ov_draw.ellipse([gx - 125, gy - 125, gx + 125, gy + 125], fill=(12, 18, 32, 235), outline=(52, 211, 153, 255), width=6)
+        ov_draw.arc([gx - 102, gy - 102, gx + 102, gy + 102], start=140, end=40, fill=(38, 52, 75, 255), width=14)
+        sweep_end = 140 + int(260 * prog)
+        ov_draw.arc([gx - 102, gy - 102, gx + 102, gy + 102], start=140, end=sweep_end, fill=(244, 63, 94, 255), width=14)
+        ov_draw.text((gx - 68, gy - 26), f"{hp_val}", font=FONT_GAUGE, fill=(255, 255, 255, 255))
+        ov_draw.text((gx - 52, gy + 24), "WHP DYNO", font=FONT_TAG, fill=(52, 211, 153, 255))
+
+        # Dev Egzoz Alevleri (Mavi + Turuncu)
+        fl_len = 135 + math.sin(t * 48.0) * 45
+        draw.polygon([(145, 1435 + bob), (145 - fl_len, 1412 + bob), (145 - fl_len * 0.7, 1442 + bob), (145 - fl_len, 1468 + bob)], fill=(251, 146, 60, 255))
+        draw.polygon([(145, 1438 + bob), (145 - fl_len * 0.55, 1426 + bob), (145 - fl_len * 0.55, 1456 + bob)], fill=(56, 189, 248, 255))
+
+        # 2.5D Spor Araba
+        dx, dy = -36.0, -28.0
+        body_f = [
+            (145, 1445 + bob), (150, 1355 + bob), (250, 1345 + bob),
+            (350, 1245 + bob), (605, 1245 + bob), (745, 1340 + bob),
+            (930, 1362 + bob), (955, 1415 + bob), (935, 1455 + bob), (155, 1455 + bob)
+        ]
+        body_b = shift_poly(body_f, dx, dy)
+        draw.polygon(body_b, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=5)
+        draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
+        draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
+
+        wing_f = [(132, 1352 + bob), (122, 1288 + bob), (218, 1288 + bob), (212, 1348 + bob)]
+        wing_b = shift_poly(wing_f, dx, dy)
+        draw.polygon([wing_f[1], wing_f[2], wing_b[2], wing_b[1]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
+        draw.polygon(wing_f, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=4)
+
+        draw.polygon(body_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=6)
+        win_f = [(368, 1262 + bob), (595, 1262 + bob), (712, 1338 + bob), (315, 1338 + bob)]
+        draw.polygon(win_f, fill=(22, 34, 54, 255), outline=(12, 15, 22, 255), width=5)
+
+        # Dyno Silindirleri ve Kıvılcımlar
+        for wx, wy in ((275, 1460 + bob * 0.3), (795, 1460 + bob * 0.3)):
+            draw.rectangle([wx - 95, 1522, wx + 95, 1565], fill=(65, 75, 92, 255), outline=(15, 18, 24, 255), width=4)
+            draw.ellipse([wx - 82, wy - 82, wx + 82, wy + 82], fill=(14, 16, 22, 255))
+            draw.ellipse([wx - 72, wy - 72, wx + 72, wy + 72], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=5)
+            draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(175, 185, 200, 255))
+            for s_idx in range(5):
+                ang = t * 36.0 + s_idx * (2 * math.pi / 5)
+                draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
+            for sp in range(5):
+                spx = wx - 40 - ((t * 360 + sp * 35) % 130)
+                spy = 1525 - ((t * 180 + sp * 22) % 65)
+                draw.ellipse([spx - 4, spy - 4, spx + 4, spy + 4], fill=(253, 224, 71, 255))
+
+        roof_y = 1232 + bob
+        draw_stickman(draw, t, is_speaking, 475, roof_y - 98, roof_y, 1.0, "dyno_tune")
+        draw_hud_card(ov_draw, t, scene, gx - 125, gy)
 
     elif stype == "engine":
-        # SAHNE 2: Kaput İçi X-Ray Yakın Plan (Motor & Twin-Turbo)
         draw.rectangle([0, 0, W, H], fill=(10, 16, 28, 255))
-        # Teknik blueprint ızgara arka plan
         grid_shift = int((t * 140) % 80)
         for gx in range(-80, W + 80, 80):
             draw.line([(gx - grid_shift, 0), (gx - grid_shift, H)], fill=(20, 34, 58, 255), width=2)
         for gy in range(0, H, 80):
             draw.line([(0, gy), (W, gy)], fill=(20, 34, 58, 255), width=2)
 
-        # Yol
         draw.rectangle([0, 1490, W, H], fill=(22, 26, 34, 255))
         road_scroll = (t * 1200) % 300
         for rx in range(-300, W + 300, 300):
             sx = rx - road_scroll
             draw.rectangle([sx, 1650, sx + 170, 1674], fill=(230, 238, 250, 255))
 
-        # Yakınlaştırılmış Ön Yarı + Kaput Kesiti (1.4x Ölçek)
         dx, dy = -48.0, -36.0
         hood_f = [
             (-80, 1450 + bob),
-            (-80, 1060 + bob),   # Ön cam / A sütunu
-            (220, 1210 + bob),   # Kaput başlangıcı
-            (860, 1265 + bob),   # Ön burun
-            (920, 1365 + bob),   # Ön tampon
-            (885, 1455 + bob),   # Ön splitter
+            (-80, 1140 + bob),
+            (225, 1140 + bob),
+            (325, 1228 + bob),
+            (895, 1268 + bob),
+            (955, 1345 + bob),
+            (925, 1455 + bob),
         ]
         hood_b = shift_poly(hood_f, dx, dy)
         draw.polygon(hood_b, fill=depth_color + (255,), outline=(10, 12, 18, 255), width=6)
-        draw.polygon([hood_f[2], hood_f[3], hood_b[3], hood_b[2]], fill=light_roof, outline=(10, 12, 18, 255), width=5)
+        draw.polygon([hood_f[1], hood_f[2], hood_b[2], hood_b[1]], fill=light_roof, outline=(10, 12, 18, 255), width=5)
+        draw.polygon([hood_f[3], hood_f[4], hood_b[4], hood_b[3]], fill=light_roof, outline=(10, 12, 18, 255), width=5)
         draw.polygon(hood_f, fill=car_color + (255,), outline=(10, 12, 18, 255), width=6)
 
-        # X-Ray Açık Kaput Penceresi (İçeride RB26DETT ve Dönen Twin-Turbo!)
-        xray = [(240, 1235 + bob), (810, 1282 + bob), (795, 1418 + bob), (240, 1418 + bob)]
+        draw.polygon([(875, 1280 + bob), (945, 1290 + bob), (940, 1318 + bob), (870, 1310 + bob)], fill=(215, 245, 255, 255), outline=(10, 12, 18, 255), width=3)
+        draw.polygon([(945, 1292 + bob), (W, 1255 + bob), (W, 1395 + bob), (942, 1318 + bob)], fill=(35, 58, 92, 255))
+
+        xray = [(315, 1245 + bob), (840, 1285 + bob), (825, 1418 + bob), (315, 1418 + bob)]
         draw.polygon(xray, fill=(10, 20, 36, 255), outline=(56, 189, 248, 255), width=6)
 
-        # RB26 Inline-6 Silindir Kapağı
-        draw.rounded_rectangle([275, 1272 + bob, 575, 1392 + bob], radius=14, fill=(65, 78, 98, 255), outline=(150, 175, 205, 255), width=4)
+        draw.rounded_rectangle([340, 1276 + bob, 615, 1392 + bob], radius=14, fill=(65, 78, 98, 255), outline=(150, 175, 205, 255), width=4)
         for cyl in range(6):
-            cx_b = 302 + cyl * 44
+            cx_b = 364 + cyl * 40
             pulse_c = int(160 + 95 * math.sin(t * 32.0 + cyl))
-            draw.ellipse([cx_b, 1295 + bob, cx_b + 28, 1323 + bob], fill=(pulse_c, 80, 45, 255), outline=(255, 220, 150, 255), width=2)
+            draw.ellipse([cx_b, 1298 + bob, cx_b + 26, 1324 + bob], fill=(pulse_c, 80, 45, 255), outline=(255, 220, 150, 255), width=2)
 
-        # İki Adet Dönen Turbo Salyangozu + Boost Akışı
         spin_t = t * 38.0
-        for idx_t, (tx_c, ty_c) in enumerate(((655, 1315 + bob), (735, 1355 + bob))):
+        for tx_c, ty_c in ((685, 1316 + bob), (765, 1356 + bob)):
             draw.ellipse([tx_c - 42, ty_c - 42, tx_c + 42, ty_c + 42], fill=(235, 85, 35, 255), outline=(255, 215, 110, 255), width=4)
             draw.ellipse([tx_c - 22, ty_c - 22, tx_c + 22, ty_c + 22], fill=(25, 32, 46, 255))
             for blade in range(6):
@@ -488,14 +667,12 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
                     fill=(56, 189, 248, 255), width=3
                 )
 
-        # Boost hava parçacıkları
         for p_i in range(6):
-            px = 640 - ((t * 420 + p_i * 60) % 340)
-            py = 1350 + bob + math.sin(t * 12.0 + p_i) * 14
+            px = 670 - ((t * 420 + p_i * 60) % 320)
+            py = 1352 + bob + math.sin(t * 12.0 + p_i) * 14
             draw.ellipse([px - 5, py - 5, px + 5, py + 5], fill=(56, 189, 248, 255))
 
-        # Yakın plan ön tekerlek
-        wx, wy = 665, 1468 + bob * 0.3
+        wx, wy = 710, 1468 + bob * 0.3
         draw.ellipse([wx - 115, wy - 115, wx + 115, wy + 115], fill=(14, 16, 22, 255))
         draw.ellipse([wx - 102, wy - 102, wx + 102, wy + 102], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=6)
         draw.ellipse([wx - 68, wy - 68, wx + 68, wy + 68], fill=(180, 190, 205, 255))
@@ -503,88 +680,32 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             ang = t * 24.0 + s_idx * (2 * math.pi / 5)
             draw.line([(wx, wy), (wx + math.cos(ang) * 62, wy + math.sin(ang) * 62)], fill=(35, 40, 50, 255), width=9)
 
-        # Kaputun hemen üstünde/gerisinde eğilip turboları gösteren çöp adam
-        roof_y = 1195 + bob
-        draw_stickman(draw, t, is_speaking, 210, roof_y - 105, roof_y, 1.15, "point_engine")
-        draw_hud_card(ov_draw, t, scene, 675, 1320 + bob)
-
-    elif stype == "awd":
-        # SAHNE 3: Drift & ATTESA E-TS AWD Güç Dağılımı Sahnesi
-        draw.rectangle([0, 0, W, H], fill=(10, 22, 28, 255))
-        # Çapraz hız çizgileri (viraj/drift dinamiği)
-        for i in range(14):
-            y_base = (i * 150 + int(t * 950)) % (H + 200) - 100
-            draw.line([(0, y_base + 140), (W, y_base - 140)], fill=(18, 44, 52, 255), width=4)
-
-        # Viraj asfaltı ve kırmızı-beyaz apeks kerbi
-        draw.polygon([(0, 1240), (W, 1130), (W, H), (0, H)], fill=(24, 28, 34, 255))
-        kerb_w = 120
-        k_scroll = (t * 1050) % (kerb_w * 2)
-        for kx in range(-kerb_w * 2, W + kerb_w * 2, kerb_w):
-            sx = kx - k_scroll
-            idx = int((kx + kerb_w * 4) // kerb_w)
-            col = (225, 45, 45, 255) if idx % 2 == 0 else (240, 244, 250, 255)
-            y_k = 1240 - (sx / W) * 110
-            draw.polygon([(sx, y_k), (sx + kerb_w, y_k - 12), (sx + kerb_w - 15, y_k + 22), (sx - 15, y_k + 34)], fill=col)
-
-        # Yoğun Lastik Dumanı Bulutları (Arka ve ön tekerleklerden fışkıran)
-        for sm_i in range(14):
-            prog = ((t * 1.9 + sm_i * 0.14) % 1.0)
-            sx = 260 - prog * 280 + math.sin(sm_i * 2.1) * 35
-            sy = 1480 - prog * 95 + math.cos(sm_i * 1.7) * 28
-            sr = 28 + prog * 68
-            alpha_s = int(175 * (1.0 - prog))
-            ov_draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(215, 228, 240, alpha_s))
-
-        # Hafif yanlamış (drift açılı) 2.5D Skyline
-        dx, dy = -54.0, -34.0
-        body_f = [
-            (150, 1455 + bob), (155, 1360 + bob), (255, 1348 + bob),
-            (355, 1242 + bob), (610, 1235 + bob), (750, 1328 + bob),
-            (935, 1348 + bob), (960, 1405 + bob), (940, 1448 + bob), (160, 1458 + bob)
-        ]
-        body_b = shift_poly(body_f, dx, dy)
-        draw.polygon(body_b, fill=depth_color + (255,), outline=(10, 12, 18, 255), width=5)
-        draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(10, 12, 18, 255), width=4)
-        draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(10, 12, 18, 255), width=4)
-        draw.polygon(body_f, fill=car_color + (255,), outline=(10, 12, 18, 255), width=6)
-
-        win_f = [(372, 1258 + bob), (600, 1252 + bob), (716, 1326 + bob), (318, 1334 + bob)]
-        draw.polygon(win_f, fill=(20, 32, 52, 255), outline=(10, 12, 18, 255), width=5)
-
-        w1 = (280, 1464 + bob * 0.4)
-        w2 = (800, 1452 + bob * 0.4)
-        for wx, wy in (w1, w2):
-            draw.ellipse([wx - 76, wy - 76, wx + 76, wy + 76], fill=(24, 27, 34, 255), outline=(10, 12, 16, 255), width=5)
-            draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(180, 190, 205, 255))
-            for s_idx in range(5):
-                ang = t * 28.0 + s_idx * (2 * math.pi / 5)
-                draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
-
-        # ATTESA E-TS AWD Parlayan Tork Dağılım Hatları
-        mid_hub = (540, 1425 + bob)
-        ov_draw.line([w1, mid_hub, w2], fill=(52, 211, 153, 245), width=9)
-        ov_draw.ellipse([mid_hub[0] - 18, mid_hub[1] - 18, mid_hub[0] + 18, mid_hub[1] + 18], fill=(255, 255, 255, 255), outline=(52, 211, 153, 255), width=5)
-        for wx, wy in (w1, w2):
-            ov_draw.ellipse([wx - 84, wy - 84, wx + 84, wy + 84], outline=(52, 211, 153, 250), width=6)
-
-        # Tavanda drift sörfü yapan çöp adam
-        roof_y = 1226 + bob
-        draw_stickman(draw, t, is_speaking, 490, roof_y - 96, roof_y, 1.0, "surf")
-        draw_hud_card(ov_draw, t, scene, w2[0], w2[1])
+        roof_y = 1126 + bob
+        draw_stickman(draw, t, is_speaking, 130, roof_y - 105, roof_y, 1.15, "point_engine")
+        draw_hud_card(ov_draw, t, scene, 710, 1325 + bob)
 
     else:
-        # SAHNE 1 (chase): Geniş Açı Neon Gece Otoyolu & Yürüyen Çöp Adam
-        sky_bands = [
-            (0, 350, (9, 13, 26, 255)),
-            (350, 700, (14, 22, 44, 255)),
-            (700, 1050, (22, 34, 66, 255)),
-            (1050, 1340, (32, 45, 82, 255)),
-        ]
+        if theme == "sunset":
+            sky_bands = [
+                (0, 350, (24, 14, 38, 255)),
+                (350, 700, (58, 22, 54, 255)),
+                (700, 1050, (125, 42, 52, 255)),
+                (1050, 1340, (215, 92, 48, 255)),
+            ]
+            sun_col = (253, 186, 116, 255)
+        else:
+            sky_bands = [
+                (0, 350, (9, 13, 26, 255)),
+                (350, 700, (14, 22, 44, 255)),
+                (700, 1050, (22, 34, 66, 255)),
+                (1050, 1340, (32, 45, 82, 255)),
+            ]
+            sun_col = (45, 65, 115, 255)
+
         for y1, y2, col in sky_bands:
             draw.rectangle([0, y1, W, y2], fill=col)
 
-        draw.ellipse([180, 1180, 900, 1460], fill=(45, 65, 115, 255))
+        draw.ellipse([180, 1140, 900, 1460], fill=sun_col)
 
         buildings = [
             (0, 160, 260), (150, 140, 340), (280, 180, 230), (450, 150, 390),
@@ -604,7 +725,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
                 for wy in range(int(y0 + 24), horizon_y - 25, 36):
                     for wx in range(int(x0 + 18), int(x1 - 18), 32):
                         if (wx + wy) % 3 == 0:
-                            draw.rectangle([wx, wy, wx + 10, wy + 16], fill=(95, 130, 190, 255))
+                            draw.rectangle([wx, wy, wx + 10, wy + 16], fill=(245, 185, 110, 255) if theme == "sunset" else (95, 130, 190, 255))
 
         draw.rectangle([0, 1330, W, H], fill=(24, 27, 34, 255))
         kerb_w = 110
@@ -622,7 +743,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
 
         dx, dy = -36.0, -28.0
         draw.ellipse([115, 1515, 955, 1585], fill=(10, 12, 16, 255))
-        draw.ellipse([160, 1528, 910, 1568], fill=(35, 95, 195, 255))
+        draw.ellipse([160, 1528, 910, 1568], fill=(235, 75, 55, 255) if theme == "sunset" else (35, 95, 195, 255))
 
         body_f = [
             (145, 1445 + bob), (150, 1355 + bob), (250, 1345 + bob),
@@ -634,7 +755,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
         draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
 
-        wing_f = [(132, 1352 + bob), (122, 1295 + bob), (218, 1295 + bob), (212, 1348 + bob)]
+        wing_f = [(132, 1352 + bob), (122, 1288 + bob), (218, 1288 + bob), (212, 1348 + bob)]
         wing_b = shift_poly(wing_f, dx, dy)
         draw.polygon([wing_f[1], wing_f[2], wing_b[2], wing_b[1]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
         draw.polygon(wing_f, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=4)
@@ -669,20 +790,20 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw_stickman(draw, t, is_speaking, cx_walk, roof_y - 98, roof_y, 1.0, "walk")
         draw_hud_card(ov_draw, t, scene, 760, 1345 + bob)
 
-    # Sahne geçişinde kısa impact flaşı
     if elapsed < 0.14:
         flash_alpha = int((1.0 - elapsed / 0.14) * 85)
         ov_draw.rectangle([0, 0, W, H], fill=(255, 255, 255, flash_alpha))
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    # Sahne geçişlerinde veya darbe anlarında kamera sarsıntısı (Screen Shake)
     shake_dur = 0.35 if scene.get("shake") else 0.18
     if elapsed < shake_dur:
         amp = (18.0 if scene.get("shake") else 8.0) * (1.0 - elapsed / shake_dur)
         sx = int(math.sin(t * 75.0) * amp)
         sy = int(math.cos(t * 62.0) * amp)
-        final_img = ImageChops.offset(final_img, sx, sy)
+        final_img = final_img.transform(
+            (W, H), Image.AFFINE, (1, 0, -sx, 0, 1, -sy), fillcolor=(11, 16, 30)
+        )
 
     return final_img.tobytes()
 
@@ -745,27 +866,26 @@ async def main():
     sfx_path = os.path.join(temp_dir, "sfx.wav")
     ass_path = os.path.join(temp_dir, "subtitles.ass")
 
-    print("1/3 Seslendirme ve altyazı zamanlaması üretiliyor...")
+    print("1/3 Seslendirme ve sarı vurgulu tek-satır altyazı üretiliyor...")
     word_events = await generate_tts_and_ass(
         data["narration"],
         data.get("voice", "en-US-ChristopherNeural"),
-        data.get("rate", "+8%"),
+        data.get("rate", "+10%"),
         audio_path,
         ass_path
     )
 
     duration = get_audio_duration(audio_path)
-    car_color = tuple(data.get("car_color", [48, 118, 225]))
-    scenes = data.get("scenes", [])
+    car_color = tuple(data.get("car_color", [220, 42, 48]))
+    scenes = resolve_scene_timings(data.get("scenes", []), word_events, duration)
 
-    print("2/3 Turbo, whoosh ve darbe ses efektleri sentezleniyor...")
+    print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.25, scenes)
 
-    print(f"3/3 Çok sahneli 2.5D animasyon render alınıyor ({duration:.2f} sn)...")
+    print(f"3/3 v2 Çok sahneli 2.5D animasyon render alınıyor ({duration:.2f} sn)...")
     render_animated_video(audio_path, sfx_path, ass_path, word_events, duration, car_color, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
- 
