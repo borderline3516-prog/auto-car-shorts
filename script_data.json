@@ -2,7 +2,7 @@
   "voice": "en-US-ChristopherNeural",
   "rate": "+10%",
   "car_color": [220, 42, 48],
-  "narration": "In 1993, Toyota built an engine that embarrassed million-dollar supercars. On paper, the Supra MK4 made 276 horsepower. Inside, its twin-turbo 2JZ could handle over 1,000 horsepower on stock parts, becoming a street racing legend.",
+  "narration": "In 1993, Toyota built an engine that embarrassed million-dollar supercars. On paper, the Supra Mark Four made 276 horsepower. Inside, its twin-turbo 2JZ could handle over 1,000 horsepower on stock parts, becoming a street racing legend.",
   "scenes": [
     {
       "start": 0.0,
@@ -16,7 +16,7 @@
       "accent": [251, 146, 60]
     },
     {
-      "trigger_word": "twin",
+      "trigger_word": "made",
       "type": "engine",
       "sfx": "turbo",
       "shake": true,
