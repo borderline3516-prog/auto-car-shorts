@@ -326,6 +326,150 @@ def get_active_scene(t: float, scenes: list) -> dict:
     return scenes[-1] if scenes else {"type": "chase", "start": 0.0, "end": 99.0}
 
 
+def draw_supra_mk4(
+    draw: ImageDraw.ImageDraw,
+    t: float,
+    bob: float,
+    car_color: tuple,
+    depth_color: tuple,
+    bg_peek_color: tuple,
+    wheel_spin_speed: float = 24.0,
+    headlight_beam: bool = True,
+    dyno_rollers: bool = False,
+):
+    """Toyota Supra MK4 (A80) ikonik fastback silüeti ve yüksek kavisli hoop kanadı."""
+    light_roof = tuple(min(255, c + 34) for c in car_color) + (255,)
+    dx, dy = -38.0, -28.0
+
+    # Supra MK4 Fastback Gövde Poligonu (akıcı arka cam + uzun yuvarlak aero burun)
+    body_f = [
+        (132, 1450 + bob),   # 0: Arka alt tampon
+        (124, 1408 + bob),   # 1: Arka difüzör üstü
+        (134, 1352 + bob),   # 2: Arka stop üstü
+        (185, 1336 + bob),   # 3: Bagaj kapağı tabanı
+        (285, 1282 + bob),   # 4: Eğimli fastback arka cam ortası
+        (388, 1238 + bob),   # 5: Tavan başlangıcı
+        (548, 1238 + bob),   # 6: Tavan bitişi
+        (715, 1324 + bob),   # 7: Ön cam tabanı
+        (845, 1338 + bob),   # 8: Uzun kavisli kaput ortası
+        (938, 1362 + bob),   # 9: Ön far üstü burun
+        (974, 1396 + bob),   # 10: Yuvarlak ön tampon ucu
+        (978, 1435 + bob),   # 11: Ön alt lip
+        (955, 1455 + bob),   # 12: Ön splitter tabanı
+    ]
+    body_b = shift_poly(body_f, dx, dy)
+
+    # Arka 2.5D gövde ve tavan/fastback üst yüzeyleri
+    draw.polygon(body_b, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=5)
+    for idx_a, idx_b in ((3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9)):
+        draw.polygon(
+            [body_f[idx_a], body_f[idx_b], body_b[idx_b], body_b[idx_a]],
+            fill=light_roof, outline=(12, 15, 22, 255), width=4
+        )
+
+    # İkonik Supra MK4 Kavisli Hoop Arka Kanat (ortası açık kemer)
+    wing_outer_f = [
+        (146, 1344 + bob),
+        (134, 1252 + bob),
+        (228, 1254 + bob),
+        (256, 1312 + bob),
+        (230, 1324 + bob),
+        (210, 1276 + bob),
+        (158, 1276 + bob),
+        (168, 1340 + bob),
+    ]
+    wing_outer_b = shift_poly(wing_outer_f, dx, dy)
+    # Kanat üst yatay kanadı (2.5D derinlik)
+    draw.polygon(
+        [wing_outer_f[1], wing_outer_f[2], wing_outer_b[2], wing_outer_b[1]],
+        fill=light_roof, outline=(12, 15, 22, 255), width=4
+    )
+    draw.polygon(wing_outer_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=5)
+
+    # Ana ön gövde
+    draw.polygon(body_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=6)
+
+    # Supra Eğimli Fastback Yan Camı
+    win_f = [
+        (272, 1322 + bob),
+        (396, 1254 + bob),
+        (538, 1254 + bob),
+        (686, 1322 + bob),
+    ]
+    draw.polygon(win_f, fill=(20, 32, 54, 255), outline=(12, 15, 22, 255), width=5)
+    # B-sütunu cam direği
+    draw.line([(508, 1254 + bob), (496, 1322 + bob)], fill=(12, 15, 22, 255), width=9)
+
+    # Supra İkonik Arka Çamurluk Yan Hava Girişi (Side Air Scoop)
+    scoop = [
+        (312, 1362 + bob),
+        (382, 1352 + bob),
+        (374, 1398 + bob),
+        (306, 1398 + bob),
+    ]
+    draw.polygon(scoop, fill=(16, 22, 34, 255), outline=(12, 15, 22, 255), width=3)
+
+    # Kapı çizgisi & marşpiyel (side skirt) vurgusu
+    draw.line([(402, 1332 + bob), (402, 1435 + bob)], fill=depth_color + (255,), width=4)
+    draw.line([(652, 1332 + bob), (664, 1435 + bob)], fill=depth_color + (255,), width=4)
+    draw.line([(365, 1438 + bob), (705, 1438 + bob)], fill=depth_color + (255,), width=6)
+
+    # Ön Tampon Geniş Intercooler Ağzı + Metalik Intercooler
+    mouth = [
+        (892, 1412 + bob),
+        (968, 1412 + bob),
+        (960, 1444 + bob),
+        (886, 1444 + bob),
+    ]
+    draw.polygon(mouth, fill=(14, 18, 26, 255), outline=(12, 15, 22, 255), width=3)
+    draw.rectangle([902, 1418 + bob, 954, 1438 + bob], fill=(145, 160, 180, 255))
+
+    # Supra Çift Mercekli Ön Far Grubu
+    hl = [
+        (876, 1362 + bob),
+        (948, 1374 + bob),
+        (942, 1396 + bob),
+        (870, 1386 + bob),
+    ]
+    draw.polygon(hl, fill=(215, 245, 255, 255), outline=(12, 15, 22, 255), width=3)
+    draw.ellipse([894, 1371 + bob, 910, 1387 + bob], fill=(255, 255, 255, 255))
+    draw.ellipse([918, 1375 + bob, 934, 1391 + bob], fill=(255, 255, 255, 255))
+
+    if headlight_beam:
+        draw.polygon(
+            [(948, 1376 + bob), (W, 1344 + bob), (W, 1468 + bob), (942, 1396 + bob)],
+            fill=(45, 65, 95, 255)
+        )
+
+    # Supra Dumanlı Zeminli Yuvarlak Arka Stop Lambaları
+    tl = [
+        (132, 1358 + bob),
+        (182, 1358 + bob),
+        (178, 1388 + bob),
+        (130, 1388 + bob),
+    ]
+    draw.polygon(tl, fill=(24, 16, 22, 255), outline=(12, 15, 22, 255), width=3)
+    draw.ellipse([137, 1363 + bob, 155, 1381 + bob], fill=(255, 42, 42, 255))
+    draw.ellipse([157, 1363 + bob, 175, 1381 + bob], fill=(255, 55, 55, 255))
+
+    # Tekerlekler (ve varsa dyno silindirleri)
+    for wx, wy in ((272, 1460 + bob * 0.35), (805, 1460 + bob * 0.35)):
+        if dyno_rollers:
+            draw.rectangle([wx - 95, 1522, wx + 95, 1565], fill=(65, 75, 92, 255), outline=(15, 18, 24, 255), width=4)
+        draw.ellipse([wx - 82, wy - 82, wx + 82, wy + 82], fill=(14, 16, 22, 255))
+        draw.ellipse([wx - 72, wy - 72, wx + 72, wy + 72], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=5)
+        draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(175, 185, 200, 255))
+        draw.pieslice([wx - 40, wy - 40, wx + 40, wy + 40], start=200, end=260, fill=(225, 42, 42, 255))
+        for s_idx in range(5):
+            ang = t * wheel_spin_speed + s_idx * (2 * math.pi / 5)
+            draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
+        if dyno_rollers:
+            for sp in range(5):
+                spx = wx - 40 - ((t * 360 + sp * 35) % 130)
+                spy = 1525 - ((t * 180 + sp * 22) % 65)
+                draw.ellipse([spx - 4, spy - 4, spx + 4, spy + 4], fill=(253, 224, 71, 255))
+
+
 def draw_stickman(
     draw: ImageDraw.ImageDraw,
     t: float,
@@ -518,28 +662,13 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw.rectangle([0, 1460, W, H], fill=(18, 20, 26, 255))
         draw.line([(0, 1460), (W, 1460)], fill=(244, 63, 94, 255), width=6)
 
-        dx, dy = -42.0, -32.0
-        body_f = [
-            (115, 1435 + bob), (120, 1335 + bob), (235, 1322 + bob),
-            (345, 1210 + bob), (625, 1210 + bob), (775, 1315 + bob),
-            (965, 1340 + bob), (990, 1400 + bob), (968, 1445 + bob), (125, 1445 + bob)
-        ]
-        body_b = shift_poly(body_f, dx, dy)
-        draw.polygon(body_b, fill=depth_color + (255,), outline=(10, 12, 18, 255), width=6)
-        draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(10, 12, 18, 255), width=4)
-        draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(10, 12, 18, 255), width=4)
-        draw.polygon(body_f, fill=car_color + (255,), outline=(10, 12, 18, 255), width=6)
+        draw_supra_mk4(
+            draw, t, bob, car_color, depth_color, (42, 10, 20, 255),
+            wheel_spin_speed=14.0, headlight_beam=False, dyno_rollers=False
+        )
 
-        win_f = [(365, 1228 + bob), (612, 1228 + bob), (738, 1312 + bob), (305, 1312 + bob)]
-        draw.polygon(win_f, fill=(20, 32, 52, 255), outline=(10, 12, 18, 255), width=5)
-        draw.polygon([(895, 1348 + bob), (975, 1358 + bob), (970, 1382 + bob), (890, 1374 + bob)], fill=(255, 250, 220, 255))
-
-        for wx, wy in ((260, 1452), (820, 1452)):
-            draw.ellipse([wx - 84, wy - 84, wx + 84, wy + 84], fill=(24, 27, 34, 255), outline=(10, 12, 18, 255), width=6)
-            draw.ellipse([wx - 52, wy - 52, wx + 52, wy + 52], fill=(185, 195, 210, 255))
-
-        roof_y = 1196 + bob
-        draw_stickman(draw, t, is_speaking, 495, roof_y - 95, roof_y, 1.05, "celebrate")
+        roof_y = 1226 + bob
+        draw_stickman(draw, t, is_speaking, 470, roof_y - 95, roof_y, 1.05, "celebrate")
 
         stamp_text = scene.get("stamp", "LEGEND!")
         if stamp_text:
@@ -552,14 +681,11 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw_hud_card(ov_draw, t, scene, 495, 1180 + bob, show_pointer=not bool(stamp_text))
 
     elif stype == "dyno":
-        # YENİ SAHNE: Dinamometre (Dyno) Test Kabini & Canlı 1,000+ HP Göstergesi
         draw.rectangle([0, 0, W, H], fill=(14, 18, 28, 255))
-        # Atölye duvar panelleri ve uyarı şeritleri
         for wx in range(60, W, 240):
             draw.rectangle([wx, 220, wx + 180, 1460], fill=(20, 26, 40, 255), outline=(34, 46, 68, 255), width=3)
         draw.rectangle([0, 1460, W, H], fill=(24, 28, 36, 255))
 
-        # Canlı 1,000+ HP Telemetri Göstergesi (Sağ üst-orta)
         prog = min(1.0, elapsed / 1.4)
         hp_val = int(276 + (1040 - 276) * (prog ** 0.75) + math.sin(t * 35.0) * 12)
         gx, gy = 855, 885
@@ -570,48 +696,17 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         ov_draw.text((gx - 68, gy - 26), f"{hp_val}", font=FONT_GAUGE, fill=(255, 255, 255, 255))
         ov_draw.text((gx - 52, gy + 24), "WHP DYNO", font=FONT_TAG, fill=(52, 211, 153, 255))
 
-        # Dev Egzoz Alevleri (Mavi + Turuncu)
         fl_len = 135 + math.sin(t * 48.0) * 45
-        draw.polygon([(145, 1435 + bob), (145 - fl_len, 1412 + bob), (145 - fl_len * 0.7, 1442 + bob), (145 - fl_len, 1468 + bob)], fill=(251, 146, 60, 255))
-        draw.polygon([(145, 1438 + bob), (145 - fl_len * 0.55, 1426 + bob), (145 - fl_len * 0.55, 1456 + bob)], fill=(56, 189, 248, 255))
+        draw.polygon([(134, 1435 + bob), (134 - fl_len, 1412 + bob), (134 - fl_len * 0.7, 1442 + bob), (134 - fl_len, 1468 + bob)], fill=(251, 146, 60, 255))
+        draw.polygon([(134, 1438 + bob), (134 - fl_len * 0.55, 1426 + bob), (134 - fl_len * 0.55, 1456 + bob)], fill=(56, 189, 248, 255))
 
-        # 2.5D Spor Araba
-        dx, dy = -36.0, -28.0
-        body_f = [
-            (145, 1445 + bob), (150, 1355 + bob), (250, 1345 + bob),
-            (350, 1245 + bob), (605, 1245 + bob), (745, 1340 + bob),
-            (930, 1362 + bob), (955, 1415 + bob), (935, 1455 + bob), (155, 1455 + bob)
-        ]
-        body_b = shift_poly(body_f, dx, dy)
-        draw.polygon(body_b, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=5)
-        draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
-        draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
+        draw_supra_mk4(
+            draw, t, bob, car_color, depth_color, (14, 18, 28, 255),
+            wheel_spin_speed=36.0, headlight_beam=False, dyno_rollers=True
+        )
 
-        wing_f = [(132, 1352 + bob), (122, 1288 + bob), (218, 1288 + bob), (212, 1348 + bob)]
-        wing_b = shift_poly(wing_f, dx, dy)
-        draw.polygon([wing_f[1], wing_f[2], wing_b[2], wing_b[1]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
-        draw.polygon(wing_f, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=4)
-
-        draw.polygon(body_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=6)
-        win_f = [(368, 1262 + bob), (595, 1262 + bob), (712, 1338 + bob), (315, 1338 + bob)]
-        draw.polygon(win_f, fill=(22, 34, 54, 255), outline=(12, 15, 22, 255), width=5)
-
-        # Dyno Silindirleri ve Kıvılcımlar
-        for wx, wy in ((275, 1460 + bob * 0.3), (795, 1460 + bob * 0.3)):
-            draw.rectangle([wx - 95, 1522, wx + 95, 1565], fill=(65, 75, 92, 255), outline=(15, 18, 24, 255), width=4)
-            draw.ellipse([wx - 82, wy - 82, wx + 82, wy + 82], fill=(14, 16, 22, 255))
-            draw.ellipse([wx - 72, wy - 72, wx + 72, wy + 72], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=5)
-            draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(175, 185, 200, 255))
-            for s_idx in range(5):
-                ang = t * 36.0 + s_idx * (2 * math.pi / 5)
-                draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
-            for sp in range(5):
-                spx = wx - 40 - ((t * 360 + sp * 35) % 130)
-                spy = 1525 - ((t * 180 + sp * 22) % 65)
-                draw.ellipse([spx - 4, spy - 4, spx + 4, spy + 4], fill=(253, 224, 71, 255))
-
-        roof_y = 1232 + bob
-        draw_stickman(draw, t, is_speaking, 475, roof_y - 98, roof_y, 1.0, "dyno_tune")
+        roof_y = 1226 + bob
+        draw_stickman(draw, t, is_speaking, 468, roof_y - 98, roof_y, 1.0, "dyno_tune")
         draw_hud_card(ov_draw, t, scene, gx - 125, gy)
 
     elif stype == "engine":
@@ -628,15 +723,18 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             sx = rx - road_scroll
             draw.rectangle([sx, 1650, sx + 170, 1674], fill=(230, 238, 250, 255))
 
+        # Supra MK4 Uzun Yuvarlak Aero Burun & Ön Kesit
         dx, dy = -48.0, -36.0
         hood_f = [
             (-80, 1450 + bob),
             (-80, 1140 + bob),
             (225, 1140 + bob),
-            (325, 1228 + bob),
-            (895, 1268 + bob),
-            (955, 1345 + bob),
-            (925, 1455 + bob),
+            (345, 1228 + bob),
+            (865, 1265 + bob),
+            (945, 1305 + bob),
+            (980, 1358 + bob),
+            (985, 1425 + bob),
+            (955, 1455 + bob),
         ]
         hood_b = shift_poly(hood_f, dx, dy)
         draw.polygon(hood_b, fill=depth_color + (255,), outline=(10, 12, 18, 255), width=6)
@@ -644,9 +742,14 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw.polygon([hood_f[3], hood_f[4], hood_b[4], hood_b[3]], fill=light_roof, outline=(10, 12, 18, 255), width=5)
         draw.polygon(hood_f, fill=car_color + (255,), outline=(10, 12, 18, 255), width=6)
 
-        draw.polygon([(875, 1280 + bob), (945, 1290 + bob), (940, 1318 + bob), (870, 1310 + bob)], fill=(215, 245, 255, 255), outline=(10, 12, 18, 255), width=3)
-        draw.polygon([(945, 1292 + bob), (W, 1255 + bob), (W, 1395 + bob), (942, 1318 + bob)], fill=(35, 58, 92, 255))
+        # Supra Çift Mercekli Ön Far ve Intercooler Ağzı
+        draw.polygon([(875, 1295 + bob), (955, 1312 + bob), (948, 1342 + bob), (868, 1328 + bob)], fill=(215, 245, 255, 255), outline=(10, 12, 18, 255), width=3)
+        draw.ellipse([894, 1306 + bob, 914, 1326 + bob], fill=(255, 255, 255, 255))
+        draw.ellipse([922, 1312 + bob, 942, 1332 + bob], fill=(255, 255, 255, 255))
+        draw.polygon([(955, 1314 + bob), (W, 1275 + bob), (W, 1410 + bob), (948, 1342 + bob)], fill=(35, 58, 92, 255))
+        draw.polygon([(885, 1395 + bob), (975, 1395 + bob), (965, 1438 + bob), (878, 1438 + bob)], fill=(14, 18, 26, 255), outline=(10, 12, 18, 255), width=3)
 
+        # 2JZ-GTE Sıralı 6 Silindir + Çift Turbo X-Ray Penceresi
         xray = [(315, 1245 + bob), (840, 1285 + bob), (825, 1418 + bob), (315, 1418 + bob)]
         draw.polygon(xray, fill=(10, 20, 36, 255), outline=(56, 189, 248, 255), width=6)
 
@@ -741,54 +844,22 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             sx = rx - road_scroll
             draw.polygon([(sx, 1560), (sx + 160, 1560), (sx + 135, 1582), (sx - 25, 1582)], fill=(235, 240, 250, 255))
 
-        dx, dy = -36.0, -28.0
-        draw.ellipse([115, 1515, 955, 1585], fill=(10, 12, 16, 255))
-        draw.ellipse([160, 1528, 910, 1568], fill=(235, 75, 55, 255) if theme == "sunset" else (35, 95, 195, 255))
-
-        body_f = [
-            (145, 1445 + bob), (150, 1355 + bob), (250, 1345 + bob),
-            (350, 1245 + bob), (605, 1245 + bob), (745, 1340 + bob),
-            (930, 1362 + bob), (955, 1415 + bob), (935, 1455 + bob), (155, 1455 + bob)
-        ]
-        body_b = shift_poly(body_f, dx, dy)
-        draw.polygon(body_b, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=5)
-        draw.polygon([body_f[3], body_f[4], body_b[4], body_b[3]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
-        draw.polygon([body_f[5], body_f[6], body_b[6], body_b[5]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
-
-        wing_f = [(132, 1352 + bob), (122, 1288 + bob), (218, 1288 + bob), (212, 1348 + bob)]
-        wing_b = shift_poly(wing_f, dx, dy)
-        draw.polygon([wing_f[1], wing_f[2], wing_b[2], wing_b[1]], fill=light_roof, outline=(12, 15, 22, 255), width=4)
-        draw.polygon(wing_f, fill=depth_color + (255,), outline=(12, 15, 22, 255), width=4)
-
-        draw.polygon(body_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=6)
-
-        win_f = [(368, 1262 + bob), (595, 1262 + bob), (712, 1338 + bob), (315, 1338 + bob)]
-        draw.polygon(win_f, fill=(22, 34, 54, 255), outline=(12, 15, 22, 255), width=5)
-        draw.line([(485, 1262 + bob), (475, 1338 + bob)], fill=(12, 15, 22, 255), width=8)
-        draw.rectangle([715, 1365 + bob, 738, 1378 + bob], fill=(225, 42, 42, 255))
-
-        draw.polygon([(885, 1368 + bob), (942, 1376 + bob), (938, 1396 + bob), (880, 1390 + bob)], fill=(210, 245, 255, 255))
-        draw.polygon([(942, 1380 + bob), (W, 1350 + bob), (W, 1465 + bob), (940, 1396 + bob)], fill=(45, 65, 95, 255))
-        draw.ellipse([142, 1366 + bob, 166, 1390 + bob], fill=(255, 45, 45, 255))
-        draw.ellipse([168, 1366 + bob, 190, 1390 + bob], fill=(255, 65, 65, 255))
+        draw.ellipse([115, 1515, 965, 1585], fill=(10, 12, 16, 255))
+        draw.ellipse([160, 1528, 920, 1568], fill=(235, 75, 55, 255) if theme == "sunset" else (35, 95, 195, 255))
 
         if math.sin(t * 9.0) > 0.65:
             fl = 60 + 25 * math.sin(t * 45.0)
-            draw.polygon([(145, 1438 + bob), (145 - fl, 1428 + bob), (145 - fl * 0.6, 1445 + bob), (145 - fl, 1458 + bob)], fill=(255, 145, 30, 255))
+            draw.polygon([(134, 1438 + bob), (134 - fl, 1428 + bob), (134 - fl * 0.6, 1445 + bob), (134 - fl, 1458 + bob)], fill=(255, 145, 30, 255))
 
-        for wx, wy in ((275, 1460 + bob * 0.4), (795, 1460 + bob * 0.4)):
-            draw.ellipse([wx - 82, wy - 82, wx + 82, wy + 82], fill=(14, 16, 22, 255))
-            draw.ellipse([wx - 72, wy - 72, wx + 72, wy + 72], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=5)
-            draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(175, 185, 200, 255))
-            draw.pieslice([wx - 40, wy - 40, wx + 40, wy + 40], start=200, end=260, fill=(225, 42, 42, 255))
-            for s_idx in range(5):
-                ang = t * 22.0 + s_idx * (2 * math.pi / 5)
-                draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
+        draw_supra_mk4(
+            draw, t, bob, car_color, depth_color, (24, 27, 34, 255),
+            wheel_spin_speed=24.0, headlight_beam=True, dyno_rollers=False
+        )
 
-        roof_y = 1232 + bob
-        cx_walk = 485 + math.sin(t * 1.5) * 45.0
+        roof_y = 1226 + bob
+        cx_walk = 468 + math.sin(t * 1.5) * 32.0
         draw_stickman(draw, t, is_speaking, cx_walk, roof_y - 98, roof_y, 1.0, "walk")
-        draw_hud_card(ov_draw, t, scene, 760, 1345 + bob)
+        draw_hud_card(ov_draw, t, scene, 775, 1345 + bob)
 
     if elapsed < 0.14:
         flash_alpha = int((1.0 - elapsed / 0.14) * 85)
@@ -882,7 +953,7 @@ async def main():
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.25, scenes)
 
-    print(f"3/3 v2 Çok sahneli 2.5D animasyon render alınıyor ({duration:.2f} sn)...")
+    print(f"3/3 Toyota Supra MK4 2.5D animasyon render alınıyor ({duration:.2f} sn)...")
     render_animated_video(audio_path, sfx_path, ass_path, word_events, duration, car_color, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
