@@ -319,6 +319,11 @@ def shift_poly(poly: list, dx: float, dy: float) -> list:
     return [(x + dx, y + dy) for x, y in poly]
 
 
+def lerp_color(c1: tuple, c2: tuple, t: float) -> tuple:
+    t = max(0.0, min(1.0, t))
+    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(len(c1)))
+
+
 def get_active_scene(t: float, scenes: list) -> dict:
     for sc in scenes:
         if sc["start"] <= t <= sc["end"]:
@@ -326,24 +331,79 @@ def get_active_scene(t: float, scenes: list) -> dict:
     return scenes[-1] if scenes else {"type": "chase", "start": 0.0, "end": 99.0}
 
 
+def draw_anime_sky_and_clouds(draw: ImageDraw.ImageDraw, t: float, theme: str):
+    """Pürüzsüz anime gökyüzü geçişi, atmosferik ufuk halesi ve katmanlı anime bulutları."""
+    horizon_y = 1330
+    if theme == "sunset":
+        stops = [
+            (0.0, (16, 10, 32, 255)),
+            (0.35, (64, 20, 56, 255)),
+            (0.70, (162, 46, 54, 255)),
+            (1.0, (242, 126, 48, 255)),
+        ]
+        halo_col = (255, 165, 85, 255)
+        sun_col = (255, 224, 155, 255)
+        cloud_shadow = (92, 30, 54, 255)
+        cloud_lit = (255, 178, 118, 255)
+    else:
+        stops = [
+            (0.0, (7, 11, 24, 255)),
+            (0.38, (14, 24, 52, 255)),
+            (0.74, (24, 42, 86, 255)),
+            (1.0, (38, 66, 124, 255)),
+        ]
+        halo_col = (44, 78, 142, 255)
+        sun_col = (195, 222, 255, 255)
+        cloud_shadow = (16, 28, 58, 255)
+        cloud_lit = (68, 108, 175, 255)
+
+    for y in range(0, horizon_y, 6):
+        p = y / horizon_y
+        col = stops[-1][1]
+        for s_idx in range(len(stops) - 1):
+            p0, c0 = stops[s_idx]
+            p1, c1 = stops[s_idx + 1]
+            if p0 <= p <= p1:
+                local_t = (p - p0) / max(1e-5, (p1 - p0))
+                col = lerp_color(c0, c1, local_t)
+                break
+        draw.rectangle([0, y, W, y + 6], fill=col)
+
+    # Atmosferik güneş/ay halesi
+    draw.ellipse([140, 1100, 940, 1500], fill=halo_col)
+    draw.ellipse([235, 1155, 845, 1465], fill=sun_col)
+
+    # Katmanlı anime bulutları (Makoto Shinkai / Wangan tarzı)
+    clouds = [
+        (180, 320, 290, 54),
+        (760, 410, 340, 62),
+        (420, 760, 380, 58),
+        (920, 860, 310, 50),
+    ]
+    for idx, (bx, by, cw, ch) in enumerate(clouds):
+        drift = ((t * (18 + idx * 5) + bx) % (W + 460)) - 230
+        draw.ellipse([drift - cw * 0.5, by, drift + cw * 0.5, by + ch], fill=cloud_shadow)
+        draw.ellipse([drift - cw * 0.36, by - ch * 0.42, drift + cw * 0.24, by + ch * 0.55], fill=cloud_lit)
+        draw.ellipse([drift - cw * 0.12, by - ch * 0.56, drift + cw * 0.42, by + ch * 0.45], fill=cloud_lit)
+
+
 def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: float = 1.0, tint: tuple = (210, 240, 255)):
-    """Ekranın üst, orta ve alt şeritlerinde akan dinamik anime hız çizgileri."""
     bands = [
-        (260, 410),
+        (250, 405),
         (630, 1020),
-        (1610, 1840),
+        (1610, 1850),
     ]
     streak_idx = 0
     for y_min, y_max in bands:
         span = y_max - y_min
-        for k in range(5):
+        for k in range(6):
             streak_idx += 1
-            speed = 1900.0 + (streak_idx % 4) * 420.0
-            cycle_w = W + 620.0
-            x_head = W + 240.0 - ((t * speed + streak_idx * 317.0) % cycle_w)
-            length = 170.0 + (streak_idx % 5) * 65.0
+            speed = 2100.0 + (streak_idx % 4) * 440.0
+            cycle_w = W + 640.0
+            x_head = W + 250.0 - ((t * speed + streak_idx * 317.0) % cycle_w)
+            length = 190.0 + (streak_idx % 5) * 70.0
             y_pos = y_min + ((streak_idx * 73) % max(1, span))
-            alpha = int(min(185, (65 + (streak_idx % 4) * 30) * intensity))
+            alpha = int(min(195, (72 + (streak_idx % 4) * 32) * intensity))
             thick = 2 + (streak_idx % 3)
             ov_draw.line(
                 [(x_head, y_pos), (x_head + length, y_pos - 4)],
@@ -354,6 +414,7 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
 
 def draw_supra_mk4(
     draw: ImageDraw.ImageDraw,
+    ov_draw: ImageDraw.ImageDraw,
     t: float,
     bob: float,
     surge_x: float,
@@ -363,8 +424,10 @@ def draw_supra_mk4(
     headlight_beam: bool = True,
     dyno_rollers: bool = False,
 ):
-    """Toyota Supra MK4 (A80) fastback silüeti, kavisli hoop kanat, TRD kaput kanalları ve yarış şeridi."""
-    light_roof = tuple(min(255, c + 34) for c in car_color) + (255,)
+    """3-tonlu anime cel-shading kaplamalı, parlak cam yansımalı Toyota Supra MK4 (A80)."""
+    light_roof = tuple(min(255, int(c * 1.28 + 42)) for c in car_color) + (255,)
+    rim_highlight = tuple(min(255, int(c * 1.45 + 75)) for c in car_color) + (255,)
+    shadow_lower = tuple(max(12, int(c * 0.64)) for c in car_color) + (255,)
     dx, dy = -38.0, -28.0
 
     raw_body_f = [
@@ -413,6 +476,31 @@ def draw_supra_mk4(
     # Ana ön gövde
     draw.polygon(body_f, fill=car_color + (255,), outline=(12, 15, 22, 255), width=6)
 
+    # Anime Cel-Shading Alt Gövde Gölge Katmanı
+    lower_shade_poly = shift_poly([
+        (130, 1412),
+        (974, 1412),
+        (976, 1436),
+        (954, 1452),
+        (134, 1448),
+    ], surge_x, bob)
+    draw.polygon(lower_shade_poly, fill=shadow_lower)
+
+    # Anime Cel-Shading Üst Omuz & Kaput Parlak Işık Şeridi (Rim Highlight)
+    shoulder_glint = shift_poly([
+        (188, 1340),
+        (292, 1334),
+        (696, 1334),
+        (845, 1343),
+        (934, 1365),
+        (928, 1373),
+        (842, 1351),
+        (694, 1343),
+        (290, 1343),
+        (186, 1348),
+    ], surge_x, bob)
+    draw.polygon(shoulder_glint, fill=rim_highlight)
+
     # TRD Kaput Hava Kanalları (3'lü karbon/siyah louvers)
     for v_i in range(3):
         vx = 755 + v_i * 26 + surge_x
@@ -423,16 +511,20 @@ def draw_supra_mk4(
             (vx + 6, vy + 14),
             (vx - 10, vy + 12),
         ]
-        draw.polygon(vent, fill=(16, 20, 30, 255), outline=(255, 220, 180, 255), width=1)
+        draw.polygon(vent, fill=(16, 20, 30, 255), outline=(255, 225, 190, 255), width=1)
 
-    # Supra Eğimli Fastback Yan Camı
+    # Supra Eğimli Fastback Yan Camı + Anime Çapraz Cam Parlamaları
     win_f = shift_poly([
         (272, 1322),
         (396, 1254),
         (538, 1254),
         (686, 1322),
     ], surge_x, bob)
-    draw.polygon(win_f, fill=(20, 32, 54, 255), outline=(12, 15, 22, 255), width=5)
+    draw.polygon(win_f, fill=(18, 30, 52, 255), outline=(12, 15, 22, 255), width=5)
+    glint1 = shift_poly([(374, 1320), (424, 1258), (446, 1258), (396, 1320)], surge_x, bob)
+    glint2 = shift_poly([(542, 1320), (582, 1272), (596, 1278), (558, 1320)], surge_x, bob)
+    draw.polygon(glint1, fill=(135, 195, 245, 255))
+    draw.polygon(glint2, fill=(115, 175, 230, 255))
     draw.line([(508 + surge_x, 1254 + bob), (496 + surge_x, 1322 + bob)], fill=(12, 15, 22, 255), width=9)
 
     # Arka Çamurluk Yan Hava Girişi (Side Air Scoop)
@@ -461,7 +553,6 @@ def draw_supra_mk4(
     draw.polygon(stripe_bot, fill=(18, 22, 32, 255))
     draw.line([(402 + surge_x, 1332 + bob), (402 + surge_x, 1435 + bob)], fill=depth_color + (255,), width=4)
     draw.line([(652 + surge_x, 1332 + bob), (664 + surge_x, 1435 + bob)], fill=depth_color + (255,), width=4)
-    draw.line([(365 + surge_x, 1438 + bob), (705 + surge_x, 1438 + bob)], fill=depth_color + (255,), width=6)
 
     # Ön Tampon Geniş Intercooler Ağzı + Metalik Intercooler
     mouth = shift_poly([
@@ -471,9 +562,9 @@ def draw_supra_mk4(
         (886, 1444),
     ], surge_x, bob)
     draw.polygon(mouth, fill=(14, 18, 26, 255), outline=(12, 15, 22, 255), width=3)
-    draw.rectangle([902 + surge_x, 1418 + bob, 954 + surge_x, 1438 + bob], fill=(145, 160, 180, 255))
+    draw.rectangle([902 + surge_x, 1418 + bob, 954 + surge_x, 1438 + bob], fill=(155, 175, 198, 255))
 
-    # Supra Çift Mercekli Ön Far Grubu
+    # Supra Çift Mercekli Ön Far Grubu + Anime Yıldız Parlaması
     hl = shift_poly([
         (876, 1362),
         (948, 1374),
@@ -485,12 +576,15 @@ def draw_supra_mk4(
     draw.ellipse([918 + surge_x, 1375 + bob, 934 + surge_x, 1391 + bob], fill=(255, 255, 255, 255))
 
     if headlight_beam:
-        draw.polygon(
-            [(948 + surge_x, 1376 + bob), (W + 80, 1340 + bob), (W + 80, 1472 + bob), (942 + surge_x, 1396 + bob)],
-            fill=(45, 65, 95, 255)
+        ov_draw.polygon(
+            [(948 + surge_x, 1374 + bob), (W + 80, 1320 + bob), (W + 80, 1495 + bob), (942 + surge_x, 1398 + bob)],
+            fill=(185, 235, 255, 68)
         )
+        fx, fy = 934 + surge_x, 1383 + bob
+        ov_draw.line([(fx - 34, fy), (fx + 34, fy)], fill=(255, 255, 255, 210), width=4)
+        ov_draw.line([(fx, fy - 26), (fx, fy + 26)], fill=(255, 255, 255, 210), width=4)
 
-    # Supra Dumanlı Zeminli Yuvarlak Arka Stop Lambaları
+    # Supra Dumanlı Zeminli Yuvarlak Arka Stop Lambaları + Anime Işık İzi
     tl = shift_poly([
         (132, 1358),
         (182, 1358),
@@ -500,6 +594,10 @@ def draw_supra_mk4(
     draw.polygon(tl, fill=(24, 16, 22, 255), outline=(12, 15, 22, 255), width=3)
     draw.ellipse([137 + surge_x, 1363 + bob, 155 + surge_x, 1381 + bob], fill=(255, 42, 42, 255))
     draw.ellipse([157 + surge_x, 1363 + bob, 175 + surge_x, 1381 + bob], fill=(255, 55, 55, 255))
+    ov_draw.polygon(
+        [(130 + surge_x, 1364 + bob), (-40, 1356 + bob), (-40, 1392 + bob), (130 + surge_x, 1384 + bob)],
+        fill=(255, 45, 65, 85)
+    )
 
     # Tekerlekler (ve varsa dyno silindirleri)
     for base_wx, wy in ((272, 1460 + bob * 0.35), (805, 1460 + bob * 0.35)):
@@ -508,8 +606,8 @@ def draw_supra_mk4(
             draw.rectangle([wx - 95, 1522, wx + 95, 1565], fill=(65, 75, 92, 255), outline=(15, 18, 24, 255), width=4)
         draw.ellipse([wx - 82, wy - 82, wx + 82, wy + 82], fill=(14, 16, 22, 255))
         draw.ellipse([wx - 72, wy - 72, wx + 72, wy + 72], fill=(26, 29, 36, 255), outline=(10, 12, 16, 255), width=5)
-        draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(175, 185, 200, 255))
-        draw.pieslice([wx - 40, wy - 40, wx + 40, wy + 40], start=200, end=260, fill=(225, 42, 42, 255))
+        draw.ellipse([wx - 48, wy - 48, wx + 48, wy + 48], fill=(185, 198, 215, 255))
+        draw.pieslice([wx - 40, wy - 40, wx + 40, wy + 40], start=200, end=260, fill=(235, 42, 48, 255))
         for s_idx in range(5):
             ang = t * wheel_spin_speed + s_idx * (2 * math.pi / 5)
             draw.line([(wx, wy), (wx + math.cos(ang) * 44, wy + math.sin(ang) * 44)], fill=(35, 40, 50, 255), width=7)
@@ -714,7 +812,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
 
         surge_x = math.sin(elapsed * 3.0) * 6.0
         draw_supra_mk4(
-            draw, t, bob, surge_x, car_color, depth_color,
+            draw, ov_draw, t, bob, surge_x, car_color, depth_color,
             wheel_spin_speed=14.0, headlight_beam=False, dyno_rollers=False
         )
 
@@ -747,7 +845,6 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         ov_draw.text((gx - 68, gy - 26), f"{hp_val}", font=FONT_GAUGE, fill=(255, 255, 255, 255))
         ov_draw.text((gx - 52, gy + 24), "WHP DYNO", font=FONT_TAG, fill=(52, 211, 153, 255))
 
-        # Gaz tepkisiyle hafif ileri atılan dyno ivmesi
         surge_x = math.sin(min(1.0, elapsed / 0.8) * math.pi) * 12.0 + math.sin(t * 32.0) * 2.5
 
         fl_len = 135 + math.sin(t * 48.0) * 45
@@ -756,7 +853,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw.polygon([(ex_x, 1438 + bob), (ex_x - fl_len * 0.55, 1426 + bob), (ex_x - fl_len * 0.55, 1456 + bob)], fill=(56, 189, 248, 255))
 
         draw_supra_mk4(
-            draw, t, bob, surge_x, car_color, depth_color,
+            draw, ov_draw, t, bob, surge_x, car_color, depth_color,
             wheel_spin_speed=36.0, headlight_beam=False, dyno_rollers=True
         )
 
@@ -800,7 +897,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw.polygon([(875 + surge_x, 1295 + bob), (955 + surge_x, 1312 + bob), (948 + surge_x, 1342 + bob), (868 + surge_x, 1328 + bob)], fill=(215, 245, 255, 255), outline=(10, 12, 18, 255), width=3)
         draw.ellipse([894 + surge_x, 1306 + bob, 914 + surge_x, 1326 + bob], fill=(255, 255, 255, 255))
         draw.ellipse([922 + surge_x, 1312 + bob, 942 + surge_x, 1332 + bob], fill=(255, 255, 255, 255))
-        draw.polygon([(955 + surge_x, 1314 + bob), (W + 80, 1275 + bob), (W + 80, 1410 + bob), (948 + surge_x, 1342 + bob)], fill=(35, 58, 92, 255))
+        ov_draw.polygon([(955 + surge_x, 1314 + bob), (W + 80, 1265 + bob), (W + 80, 1420 + bob), (948 + surge_x, 1342 + bob)], fill=(185, 235, 255, 68))
         draw.polygon([(885 + surge_x, 1395 + bob), (975 + surge_x, 1395 + bob), (965 + surge_x, 1438 + bob), (878 + surge_x, 1438 + bob)], fill=(14, 18, 26, 255), outline=(10, 12, 18, 255), width=3)
 
         xray = [(315 + surge_x, 1245 + bob), (840 + surge_x, 1285 + bob), (825 + surge_x, 1418 + bob), (315 + surge_x, 1418 + bob)]
@@ -843,27 +940,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
         draw_anime_speed_lines(ov_draw, t, intensity=1.15, tint=(56, 189, 248))
 
     else:
-        if theme == "sunset":
-            sky_bands = [
-                (0, 350, (24, 14, 38, 255)),
-                (350, 700, (58, 22, 54, 255)),
-                (700, 1050, (125, 42, 52, 255)),
-                (1050, 1340, (215, 92, 48, 255)),
-            ]
-            sun_col = (253, 186, 116, 255)
-        else:
-            sky_bands = [
-                (0, 350, (9, 13, 26, 255)),
-                (350, 700, (14, 22, 44, 255)),
-                (700, 1050, (22, 34, 66, 255)),
-                (1050, 1340, (32, 45, 82, 255)),
-            ]
-            sun_col = (45, 65, 115, 255)
-
-        for y1, y2, col in sky_bands:
-            draw.rectangle([0, y1, W, y2], fill=col)
-
-        draw.ellipse([180, 1140, 900, 1460], fill=sun_col)
+        draw_anime_sky_and_clouds(draw, t, theme)
 
         buildings = [
             (0, 160, 260), (150, 140, 340), (280, 180, 230), (450, 150, 390),
@@ -885,6 +962,23 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
                         if (wx + wy) % 3 == 0:
                             draw.rectangle([wx, wy, wx + 10, wy + 16], fill=(245, 185, 110, 255) if theme == "sunset" else (95, 130, 190, 255))
 
+        # Wangan Otoyol Çelik Bariyeri & Direkleri
+        draw.rectangle([0, 1304, W, 1330], fill=(145, 158, 178, 255), outline=(18, 24, 34, 255), width=3)
+        draw.line([(0, 1317), (W, 1317)], fill=(95, 108, 128, 255), width=4)
+        post_scroll = (t * 950) % 160
+        for px in range(-160, W + 160, 160):
+            sx = px - post_scroll
+            draw.rectangle([sx, 1296, sx + 14, 1336], fill=(75, 85, 105, 255))
+
+        # Otoyol Aydınlatma Direkleri & Sıcak/Neon Işık Haleleri
+        lamp_scroll = (t * 720) % 680
+        for lx in range(-340, W + 680, 680):
+            sx = lx - lamp_scroll
+            draw.rectangle([sx, 980, sx + 14, 1330], fill=(38, 48, 68, 255))
+            draw.polygon([(sx, 980), (sx + 135, 955), (sx + 135, 970), (sx, 995)], fill=(52, 65, 90, 255))
+            lamp_glow = (255, 190, 95, 75) if theme == "sunset" else (85, 210, 255, 75)
+            ov_draw.ellipse([sx + 85, 935, sx + 185, 1015], fill=lamp_glow)
+
         draw.rectangle([0, 1330, W, H], fill=(24, 27, 34, 255))
         kerb_w = 110
         kerb_scroll = (t * 950) % (kerb_w * 2)
@@ -899,7 +993,6 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             sx = rx - road_scroll
             draw.polygon([(sx, 1560), (sx + 160, 1560), (sx + 135, 1582), (sx - 25, 1582)], fill=(235, 240, 250, 255))
 
-        # Otoyolda yatay ivme (ileri-geri atılma hareketi)
         surge_x = math.sin(t * 2.4) * 20.0 + math.sin(t * 7.2) * 4.5
 
         draw.ellipse([115 + surge_x, 1515, 965 + surge_x, 1585], fill=(10, 12, 16, 255))
@@ -911,7 +1004,7 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
             draw.polygon([(ex_x, 1438 + bob), (ex_x - fl, 1428 + bob), (ex_x - fl * 0.6, 1445 + bob), (ex_x - fl, 1458 + bob)], fill=(255, 145, 30, 255))
 
         draw_supra_mk4(
-            draw, t, bob, surge_x, car_color, depth_color,
+            draw, ov_draw, t, bob, surge_x, car_color, depth_color,
             wheel_spin_speed=24.0, headlight_beam=True, dyno_rollers=False
         )
 
@@ -930,7 +1023,6 @@ def draw_scene_frame(t: float, is_speaking: bool, car_color: tuple, depth_color:
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    # Punch-in kamera zoom + kenar sarmasız sarsıntı
     zoom = 1.0 + min(0.065, elapsed * 0.016)
     inv_z = 1.0 / zoom
     px, py = W * 0.5, H * 0.62
@@ -1025,7 +1117,7 @@ async def main():
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.25, scenes)
 
-    print(f"3/3 v2.5 Sinematik Toyota Supra MK4 animasyonu render alınıyor ({duration:.2f} sn)...")
+    print(f"3/3 v3.0 2.5D Anime Toyota Supra MK4 render alınıyor ({duration:.2f} sn)...")
     render_animated_video(audio_path, sfx_path, ass_path, word_events, duration, car_color, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
