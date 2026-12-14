@@ -1,11 +1,52 @@
 {
   "voice": "en-US-ChristopherNeural",
   "rate": "+8%",
-  "search_queries": [
-    "sports car night driving",
-    "car engine mechanic close up",
-    "race car track speed",
-    "supercar exhaust dark"
-  ],
-  "narration": "In 1991, Mazda did the impossible at Le Mans. While every rival used heavy piston engines, the Mazda 787B screamed with a compact four-rotor Wankel engine. It was lighter, revved to nine thousand RPM, and destroyed the competition. Immediately after the race, officials changed the rules and banned rotary engines from Le Mans forever."
+  "car_color": [48, 118, 225],
+  "narration": "In 1990, Nissan sent a street-legal monster to Australia, and it humiliated every V8 on the track. The R32 Skyline GT-R used twin turbos and computer-controlled all-wheel drive to win twenty-nine straight races. Rival teams were so furious that officials changed the rules and banned it, earning it the nickname Godzilla.",
+  "scenes": [
+    {
+      "start": 0.0,
+      "end": 5.2,
+      "type": "chase",
+      "sfx": "whoosh",
+      "shake": false,
+      "tag": "1990 GROUP A",
+      "title": "NISSAN SKYLINE R32 GT-R",
+      "subtitle": "The Street-Legal Track Monster",
+      "accent": [56, 189, 248]
+    },
+    {
+      "start": 5.2,
+      "end": 9.2,
+      "type": "engine",
+      "sfx": "turbo",
+      "shake": true,
+      "tag": "ENGINE X-RAY",
+      "title": "RB26DETT TWIN-TURBO",
+      "subtitle": "2.6L Inline-6 • Bulletproof Iron Block",
+      "accent": [251, 146, 60]
+    },
+    {
+      "start": 9.2,
+      "end": 14.6,
+      "type": "awd",
+      "sfx": "whoosh",
+      "shake": false,
+      "tag": "DRIVETRAIN & RECORD",
+      "title": "ATTESA E-TS AWD",
+      "subtitle": "29 Straight Wins Against V8 Rivals",
+      "accent": [52, 211, 153]
+    },
+    {
+      "start": 14.6,
+      "end": 25.0,
+      "type": "impact",
+      "sfx": "slam",
+      "shake": true,
+      "tag": "RULE CHANGE",
+      "title": "NICKNAME: \"GODZILLA\"",
+      "subtitle": "Officials Banned It From Racing",
+      "accent": [244, 63, 94]
+    }
+  ]
 }
