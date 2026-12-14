@@ -1,51 +1,49 @@
 {
   "voice": "en-US-ChristopherNeural",
-  "rate": "+8%",
-  "car_color": [48, 118, 225],
-  "narration": "In 1990, Nissan sent a street-legal monster to Australia, and it humiliated every V8 on the track. The R32 Skyline GT-R used twin turbos and computer-controlled all-wheel drive to win twenty-nine straight races. Rival teams were so furious that officials changed the rules and banned it, earning it the nickname Godzilla.",
+  "rate": "+10%",
+  "car_color": [220, 42, 48],
+  "narration": "In 1993, Toyota built an engine that embarrassed million-dollar supercars. On paper, the Supra MK4 made 276 horsepower. Inside, its twin-turbo 2JZ could handle over 1,000 horsepower on stock parts, becoming a street racing legend.",
   "scenes": [
     {
       "start": 0.0,
-      "end": 5.2,
       "type": "chase",
+      "theme": "sunset",
       "sfx": "whoosh",
       "shake": false,
-      "tag": "1990 GROUP A",
-      "title": "NISSAN SKYLINE R32 GT-R",
-      "subtitle": "The Street-Legal Track Monster",
-      "accent": [56, 189, 248]
+      "tag": "1993 JDM ICON",
+      "title": "TOYOTA SUPRA MK4",
+      "subtitle": "276 HP On Paper • Built For More",
+      "accent": [251, 146, 60]
     },
     {
-      "start": 5.2,
-      "end": 9.2,
+      "trigger_word": "twin",
       "type": "engine",
       "sfx": "turbo",
       "shake": true,
       "tag": "ENGINE X-RAY",
-      "title": "RB26DETT TWIN-TURBO",
-      "subtitle": "2.6L Inline-6 • Bulletproof Iron Block",
-      "accent": [251, 146, 60]
+      "title": "2JZ-GTE TWIN-TURBO",
+      "subtitle": "3.0L Inline-6 • Cast-Iron Block",
+      "accent": [56, 189, 248]
     },
     {
-      "start": 9.2,
-      "end": 14.6,
-      "type": "awd",
-      "sfx": "whoosh",
-      "shake": false,
-      "tag": "DRIVETRAIN & RECORD",
-      "title": "ATTESA E-TS AWD",
-      "subtitle": "29 Straight Wins Against V8 Rivals",
+      "trigger_word": "1,000",
+      "type": "dyno",
+      "sfx": "dyno",
+      "shake": true,
+      "tag": "DYNO TEST",
+      "title": "1,000+ HP STOCK BLOCK",
+      "subtitle": "Over-Engineered By Toyota",
       "accent": [52, 211, 153]
     },
     {
-      "start": 14.6,
-      "end": 25.0,
+      "trigger_word": "legend",
       "type": "impact",
       "sfx": "slam",
       "shake": true,
-      "tag": "RULE CHANGE",
-      "title": "NICKNAME: \"GODZILLA\"",
-      "subtitle": "Officials Banned It From Racing",
+      "stamp": "LEGEND!",
+      "tag": "HALL OF FAME",
+      "title": "STREET RACING KING",
+      "subtitle": "The Untouchable 90s Icon",
       "accent": [244, 63, 94]
     }
   ]
