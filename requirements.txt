@@ -1,2 +1,2 @@
- edge-tts
-requests
+edge-tts
+pillow
