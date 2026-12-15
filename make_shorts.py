@@ -1,6 +1,7 @@
 import array
 import asyncio
 import inspect
+import io
 import json
 import math
 import os
@@ -8,6 +9,9 @@ import random
 import re
 import subprocess
 import sys
+import time
+import urllib.parse
+import urllib.request
 import wave
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
@@ -45,7 +49,7 @@ FONT_STAMP = load_font(78)
 FONT_TITLE = load_font(44)
 FONT_SUB = load_font(28)
 FONT_TAG = load_font(24)
-FONT_RPM = load_font(30)
+FONT_RPM = load_font(25)
 
 
 def format_ass_time(seconds: float) -> str:
@@ -84,38 +88,75 @@ def natural_sort_key(text: str):
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
 
 
-def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str) -> Image.Image | None:
-    hf_token = os.environ.get("HF_TOKEN", "").strip()
-    if not hf_token or not prompt:
+def try_huggingface_image(prompt: str, hf_token: str) -> Image.Image | None:
+    if not hf_token:
         return None
-
     InferenceClient = ensure_hf_client()
-    client = InferenceClient(token=hf_token)
-
-    models = [
-        "black-forest-labs/FLUX.1-schnell",
-        "stabilityai/stable-diffusion-xl-base-1.0",
+    attempts = [
+        ("hf-inference", "black-forest-labs/FLUX.1-schnell"),
+        ("hf-inference", "stabilityai/stable-diffusion-xl-base-1.0"),
+        (None, "black-forest-labs/FLUX.1-schnell"),
     ]
-
-    for model_id in models:
+    for provider, model_id in attempts:
         try:
-            print(f"Sahne {scene_idx + 1} AI ile çiziliyor ({model_id})...")
+            client = InferenceClient(provider=provider, token=hf_token) if provider else InferenceClient(token=hf_token)
             try:
                 raw_img = client.text_to_image(prompt, model=model_id, width=768, height=1344)
             except TypeError:
                 raw_img = client.text_to_image(prompt, model=model_id)
-
-            save_path = os.path.join(temp_dir, f"ai_scene_{scene_idx + 1}.png")
-            raw_img.save(save_path)
-            return fit_pil_image(raw_img)
+            if raw_img and raw_img.size[0] >= 256:
+                print(f"Hugging Face ({model_id}) başarılı.")
+                return raw_img
         except Exception as exc:
-            print(f"UYARI ({model_id}): {exc}")
-
+            print(f"HF denemesi ({provider}/{model_id}) atlandı: {exc}")
     return None
 
 
+def try_pollinations_image(prompt: str, scene_idx: int) -> Image.Image | None:
+    encoded = urllib.parse.quote(prompt, safe="")
+    seed = 100 + scene_idx * 37
+    urls = [
+        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&model=flux&seed={seed}&nologo=true",
+        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true",
+    ]
+    for attempt in range(2):
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    data = resp.read()
+                img = Image.open(io.BytesIO(data))
+                img.load()
+                if img.size[0] >= 256 and img.size[1] >= 256:
+                    print(f"Yedek FLUX motoru (Pollinations) Sahne {scene_idx + 1} için başarılı.")
+                    return img
+            except Exception as exc:
+                print(f"Yedek motor deneme {attempt + 1} uyarısı: {exc}")
+                time.sleep(2)
+    return None
+
+
+def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str) -> Image.Image:
+    if not prompt:
+        raise RuntimeError(f"Sahne {scene_idx + 1} için script_data.json içinde 'prompt' alanı eksik!")
+
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
+    print(f"Sahne {scene_idx + 1} AI ile çiziliyor (HF_TOKEN aktif: {bool(hf_token)})...")
+
+    raw_img = try_huggingface_image(prompt, hf_token)
+    if raw_img is None:
+        raw_img = try_pollinations_image(prompt, scene_idx)
+
+    if raw_img is None:
+        raise RuntimeError(f"Sahne {scene_idx + 1} hiçbir AI görsel servisinden indirilemedi.")
+
+    save_path = os.path.join(temp_dir, f"ai_scene_{scene_idx + 1}.png")
+    raw_img.save(save_path)
+    return fit_pil_image(raw_img)
+
+
 def prepare_scene_images(scenes: list, temp_dir: str):
-    """Önce assets/ içindeki manuel görsellere bakar; yoksa HF_TOKEN ile AI sahnelerini otomatik üretir."""
+    """Önce assets/ içindeki manuel görsellere bakar; yoksa AI ile 4 sahneyi otomatik çizer."""
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
     search_folders = ["assets"] if os.path.isdir("assets") else ["."]
     all_files = []
@@ -149,8 +190,7 @@ def prepare_scene_images(scenes: list, temp_dir: str):
             print(f"Sahne {idx + 1} manuel görselden yüklendi -> {chosen_path}")
             sc["_bg_img"] = load_and_fit_image(chosen_path)
         else:
-            ai_img = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir)
-            sc["_bg_img"] = ai_img
+            sc["_bg_img"] = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir)
 
 
 def normalize_word_events(word_events: list) -> list:
@@ -168,6 +208,12 @@ def normalize_word_events(word_events: list) -> list:
         "g-t-r": "GT-R",
         "h-p": "HP",
         "m-p-h": "MPH",
+        "v-ten": "V10",
+        "v-eight": "V8",
+        "v-twelve": "V12",
+        "rx-seven": "RX-7",
+        "r-thirty-four": "R34",
+        "r-thirty-two": "R32",
     }
 
     merged = []
@@ -526,7 +572,7 @@ def draw_dyno_gauge(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float, scen
     val_text = f"{cur_val} {gauge_unit}"
     bbox = ov_draw.textbbox((0, 0), val_text, font=FONT_RPM)
     tw = bbox[2] - bbox[0]
-    ov_draw.text((gx - tw // 2, gy + 38), val_text, font=FONT_RPM, fill=(255, 230, 120, 255))
+    ov_draw.text((gx - tw // 2, gy + 44), val_text, font=FONT_RPM, fill=(255, 230, 120, 255))
 
 
 def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
@@ -563,11 +609,7 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
     elapsed = max(0.0, t - scene["start"])
     bg_img = scene.get("_bg_img")
 
-    if bg_img is not None:
-        base = bg_img.copy()
-    else:
-        base = Image.new("RGBA", (W, H), (14, 22, 42, 255))
-
+    base = bg_img.copy() if bg_img is not None else Image.new("RGBA", (W, H), (14, 22, 42, 255))
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
 
