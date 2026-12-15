@@ -31,7 +31,10 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: |
           python make_shorts.py
-
+- name: Generate Shorts Video
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python make_shorts.py
       - name: Üretilen MP4 dosyasını yükle
         uses: actions/upload-artifact@v4
         with:
