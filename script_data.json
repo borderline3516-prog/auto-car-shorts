@@ -34,7 +34,8 @@
       "accent": [244, 63, 94]
     },
     {
-      "trigger_word": "humiliated",
+      "trigger_word": "supra",
+      "lead_in": 0.55,
       "type": "impact",
       "sfx": "slam",
       "shake": true,
