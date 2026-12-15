@@ -30,7 +30,7 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-FONT_BADGE = load_font(40)
+FONT_STAMP = load_font(78)
 FONT_TITLE = load_font(44)
 FONT_SUB = load_font(28)
 FONT_TAG = load_font(24)
@@ -66,44 +66,46 @@ def load_and_fit_image(path: str) -> Image.Image:
 
 
 def score_image_for_scene(img: Image.Image) -> dict:
-    """Dosya adı ne olursa olsun görselin renk imzasından hangi sahneye ait olduğunu bulur."""
+    """Dosya adı ne olursa olsun 4 sahne görselini renk imzasından otomatik tanır."""
     small = img.convert("RGB").resize((108, 192))
     px = small.load()
 
+    # 1. Gün batımı Tokyo otoyol (y: 84..116 arası sıcak turuncu ufuk)
     sunset_diff = 0.0
     cnt_sky = 0
-    for y in range(55, 102):
+    for y in range(84, 116):
         for x in range(10, 98):
             r, g, b = px[x, y]
             sunset_diff += (r - b)
             cnt_sky += 1
     sunset_score = sunset_diff / max(1, cnt_sky)
 
+    # 2. X-Ray Rotary motor (ön kaput bölgesinde parlak camgöbeği/mavi parıltı)
     cyan_hood = 0
-    for y in range(110, 150):
-        for x in range(35, 95):
+    for y in range(112, 148):
+        for x in range(15, 68):
             r, g, b = px[x, y]
-            if b - r > 30 and b > 110:
+            if b - r > 35 and g > 120:
                 cyan_hood += 1
     xray_score = float(cyan_hood)
 
-    red_gauge = 0
-    for y in range(74, 114):
-        for x in range(68, 100):
+    # 3. Dyno garajı (üst duvar nötr gri ve sol egzozda turuncu-mavi alev)
+    neutral_wall = 0
+    for y in range(25, 72):
+        for x in range(15, 95):
             r, g, b = px[x, y]
-            if r > 160 and g < 75 and b < 75:
-                red_gauge += 1
-    dyno_score = float(red_gauge) * 3.0
+            if abs(r - b) < 16 and 35 < r < 95:
+                neutral_wall += 1
+    dyno_score = float(neutral_wall) * 0.4
 
-    night_blue = 0.0
-    cnt_top = 0
-    for y in range(12, 62):
-        for x in range(12, 96):
+    # 4. Final enerji patlaması (kızıl ve mavi anime enerji çizgileri)
+    energy_px = 0
+    for y in range(95, 175):
+        for x in range(5, 103):
             r, g, b = px[x, y]
-            luma = (r + g + b) / 3.0
-            night_blue += (b - r) + max(0.0, 65.0 - luma)
-            cnt_top += 1
-    impact_score = (night_blue / max(1, cnt_top)) - (cyan_hood * 0.5) - (red_gauge * 0.5)
+            if (r > 185 and b < 85) or (b > 185 and r < 85):
+                energy_px += 1
+    impact_score = float(energy_px) - (cyan_hood * 0.4)
 
     return {
         "chase": sunset_score,
@@ -114,7 +116,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
 
 
 def discover_all_scene_images(scenes: list):
-    """assets/ klasöründeki tüm görselleri bulur ve içeriklerine göre doğru sahnelere eşleştirir."""
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
     pool = []
 
@@ -126,13 +127,6 @@ def discover_all_scene_images(scenes: list):
                 img = load_and_fit_image(full_p)
                 scores = score_image_for_scene(img)
                 pool.append({"path": full_p, "img": img, "scores": scores, "used": False})
-
-    if not pool and search_folders == ["assets"]:
-        for fname in sorted(os.listdir(".")):
-            if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
-                img = load_and_fit_image(fname)
-                scores = score_image_for_scene(img)
-                pool.append({"path": fname, "img": img, "scores": scores, "used": False})
 
     print(f"Depoda {len(pool)} adet sahne görseli bulundu: {[p['path'] for p in pool]}")
     if not pool:
@@ -174,7 +168,6 @@ def discover_all_scene_images(scenes: list):
 
 
 def normalize_word_events(word_events: list) -> list:
-    """'RX' + 'seven' ikilisini altyazıda tek parça 'RX-7' olarak birleştirir."""
     merged = []
     i = 0
     while i < len(word_events):
@@ -493,72 +486,35 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
             )
 
 
-def draw_spinning_rotary_hud(ov_draw: ImageDraw.ImageDraw, t: float, cx: float, cy: float):
-    """2. sahnede sağ tarafta yüksek devirle dönen üçgen Wankel rotor hologramı."""
-    r_outer = 88
-    ov_draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(8, 16, 32, 210), outline=(56, 189, 248, 255), width=4)
-    ov_draw.ellipse([cx - r_outer - 9, cy - r_outer - 9, cx + r_outer + 9, cy + r_outer + 9], outline=(56, 189, 248, 95), width=3)
+def draw_dyno_gauge(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
+    """3. sahnede boş üst garaj duvarına tek, net Supra tarzı animasyonlu 9.000 RPM devir saati çizer."""
+    gx, gy, r = 840, 760, 118
+    prog = min(1.0, elapsed / 1.25)
+    rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 150)
 
-    housing_pts = []
-    for step in range(48):
-        ang = (step / 48.0) * 2.0 * math.pi
-        rx = cx + math.cos(ang) * 64.0 + math.cos(3.0 * ang) * 7.0
-        ry = cy + math.sin(ang) * 56.0 + math.sin(3.0 * ang) * 7.0
-        housing_pts.append((rx, ry))
-    ov_draw.polygon(housing_pts, outline=(125, 211, 252, 180), width=3)
+    ov_draw.ellipse([gx - r - 10, gy - r - 10, gx + r + 10, gy + r + 10], fill=(244, 63, 94, 55))
+    ov_draw.ellipse([gx - r, gy - r, gx + r, gy + r], fill=(10, 16, 30, 232), outline=(244, 63, 94, 255), width=6)
 
-    spin_ang = t * 10.5
-    ecc_x = math.cos(spin_ang * 3.0) * 7.5
-    ecc_y = math.sin(spin_ang * 3.0) * 7.5
-    rotor_pts = []
-    for corner in range(3):
-        a0 = spin_ang + corner * (2.0 * math.pi / 3.0)
-        a1 = spin_ang + (corner + 1) * (2.0 * math.pi / 3.0)
-        for sub in range(8):
-            frac = sub / 8.0
-            a = a0 + (a1 - a0) * frac
-            bulge = 1.0 + 0.16 * math.sin(frac * math.pi)
-            rad = 54.0 * bulge if sub > 0 else 58.0
-            rotor_pts.append((cx + ecc_x + math.cos(a) * rad, cy + ecc_y + math.sin(a) * rad))
+    for tick in range(11):
+        ang = math.radians(140.0 + tick * 26.0)
+        x1 = gx + math.cos(ang) * (r - 22)
+        y1 = gy + math.sin(ang) * (r - 22)
+        x2 = gx + math.cos(ang) * (r - 8)
+        y2 = gy + math.sin(ang) * (r - 8)
+        t_col = (244, 63, 94, 255) if tick >= 8 else (225, 235, 250, 230)
+        ov_draw.line([(x1, y1), (x2, y2)], fill=t_col, width=4)
 
-    ov_draw.polygon(rotor_pts, fill=(14, 116, 144, 195), outline=(186, 230, 253, 255), width=4)
-    ov_draw.ellipse([cx + ecc_x - 13, cy + ecc_y - 13, cx + ecc_x + 13, cy + ecc_y + 13], fill=(244, 63, 94, 245), outline=(255, 255, 255, 255), width=3)
-
-
-def draw_live_dyno_effects(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
-    """3. sahnede sağ duvardaki kırmızı devir göstergesini tam merkezden canlandırır."""
-    gx, gy = 892, 928
-    prog = min(1.0, elapsed / 1.35)
-    rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 160)
-
-    ov_draw.ellipse([gx - 106, gy - 106, gx + 106, gy + 106], fill=(22, 12, 16, 195))
-    pulse = int(115 + 95 * math.sin(t * 32.0))
-    ov_draw.arc([gx - 134, gy - 134, gx + 134, gy + 134], start=135, end=45, fill=(244, 63, 94, pulse), width=10)
-
-    needle_deg = 145.0 + 245.0 * prog + math.sin(t * 50.0) * 4.5
+    needle_deg = 140.0 + 260.0 * prog + math.sin(t * 50.0) * 4.5
     rad = math.radians(needle_deg)
-    nx = gx + math.cos(rad) * 112.0
-    ny = gy + math.sin(rad) * 112.0
-    ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 250), width=7)
-    ov_draw.ellipse([gx - 14, gy - 14, gx + 14, gy + 14], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
+    nx = gx + math.cos(rad) * (r - 24)
+    ny = gy + math.sin(rad) * (r - 24)
+    ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 250), width=6)
+    ov_draw.ellipse([gx - 12, gy - 12, gx + 12, gy + 12], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
 
-    ov_draw.rounded_rectangle([gx - 105, gy + 138, gx + 85, gy + 182], radius=10, fill=(10, 16, 30, 235), outline=(244, 63, 94, 255), width=3)
     rpm_text = f"{rpm_val} RPM"
     bbox = ov_draw.textbbox((0, 0), rpm_text, font=FONT_RPM)
     tw = bbox[2] - bbox[0]
-    ov_draw.text((gx - 10 - tw // 2, gy + 144), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
-
-    for p_idx in range(18):
-        cycle = (t * 2.8 + p_idx * 0.19) % 1.0
-        origin_x = 665.0 if p_idx % 2 == 0 else 920.0
-        origin_y = 1545.0 if p_idx % 2 == 0 else 1505.0
-        spread_y = ((p_idx * 37) % 90) - 35.0
-        px = origin_x + cycle * 240.0
-        py = origin_y + cycle * (55.0 + spread_y)
-        alpha = int((1.0 - cycle) * 240)
-        sz = max(3, int((1.0 - cycle) * 10))
-        color = (255, 220, 110, alpha) if p_idx % 3 != 0 else (56, 189, 248, alpha)
-        ov_draw.ellipse([px - sz, py - sz, px + sz, py + sz], fill=color)
+    ov_draw.text((gx - tw // 2, gy + 38), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
 
 
 def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
@@ -572,7 +528,7 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
         return
 
     accent = tuple(scene.get("accent", [56, 189, 248]))
-    card_w, card_h = 600, 156
+    card_w, card_h = 580, 154
     x0 = (W - card_w) // 2
     y0 = 345 + (1.0 - ease) * -30.0
     x1, y1 = x0 + card_w, y0 + card_h
@@ -588,15 +544,6 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
     ov_draw.text((x0 + 42, y0 + 14), scene.get("tag", "SPEC").upper(), font=FONT_TAG, fill=(accent[0], accent[1], accent[2], af))
     ov_draw.text((x0 + 42, y0 + 48), title.upper(), font=FONT_TITLE, fill=(255, 255, 255, af))
     ov_draw.text((x0 + 42, y0 + 102), scene.get("subtitle", ""), font=FONT_SUB, fill=(210, 225, 248, af))
-
-    badge_text = scene.get("badge", "")
-    if badge_text:
-        bx0, by0, bx1, by1 = 270, 522, 810, 588
-        pulse_w = 4 if int(t * 6) % 2 == 0 else 6
-        ov_draw.rounded_rectangle([bx0, by0, bx1, by1], radius=14, fill=(225, 29, 72, ab), outline=(255, 255, 255, af), width=pulse_w)
-        bbox = ov_draw.textbbox((0, 0), badge_text.upper(), font=FONT_BADGE)
-        tw = bbox[2] - bbox[0]
-        ov_draw.text(((W - tw) // 2, by0 + 12), badge_text.upper(), font=FONT_BADGE, fill=(255, 255, 255, af))
 
 
 def draw_scene_frame(t: float, scene: dict) -> bytes:
@@ -622,18 +569,20 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
 
     elif stype == "engine":
         draw_anime_speed_lines(ov_draw, t, intensity=1.20, tint=(56, 189, 248))
-        draw_spinning_rotary_hud(ov_draw, t, cx=875, cy=935)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "dyno":
-        draw_live_dyno_effects(ov_draw, t, elapsed)
+        draw_dyno_gauge(ov_draw, t, elapsed)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "impact":
-        for r_idx in range(16):
-            rx = ((r_idx * 97 + int(t * 420)) % (W + 100)) - 50
-            ry = ((r_idx * 173 + int(t * 1450)) % H)
-            ov_draw.line([(rx, ry), (rx - 14, ry + 55)], fill=(180, 225, 255, 75), width=2)
+        stamp_text = scene.get("stamp", "LEGEND!")
+        if stamp_text:
+            sx0, sy0, sx1, sy1 = 290, 680, 790, 815
+            ov_draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=18, fill=(225, 29, 72, 238), outline=(255, 255, 255, 255), width=7)
+            bbox = ov_draw.textbbox((0, 0), stamp_text.upper(), font=FONT_STAMP)
+            tw = bbox[2] - bbox[0]
+            ov_draw.text(((W - tw) // 2, sy0 + 26), stamp_text.upper(), font=FONT_STAMP, fill=(255, 255, 255, 255))
         draw_hud_card(ov_draw, t, scene)
 
     if elapsed < 0.12:
@@ -642,17 +591,10 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    if stype == "engine":
-        zoom = 1.03 + min(0.11, elapsed * 0.032)
-        px, py = W * 0.60, H * 0.65
-    elif stype == "dyno":
-        zoom = 1.02 + min(0.08, elapsed * 0.025)
-        px, py = W * 0.56, H * 0.62
-    else:
-        zoom = 1.02 + min(0.09, elapsed * 0.024)
-        px, py = W * 0.50, H * 0.64
-
+    zoom = 1.02 + min(0.09, elapsed * 0.024)
     inv_z = 1.0 / zoom
+    px, py = W * 0.50, H * 0.64
+
     road_vib_x = math.sin(t * 28.0) * (3.5 if stype in ("chase", "engine", "dyno") else 1.0)
     road_vib_y = math.cos(t * 36.0) * (3.0 if stype in ("chase", "engine", "dyno") else 1.0)
 
