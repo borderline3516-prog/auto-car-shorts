@@ -1,7 +1,7 @@
 {
   "voice": "en-US-ChristopherNeural",
-  "rate": "+10%",
-  "narration": "They banned this car from racing because it was simply too fast. The Mazda RX-7 didn't have normal pistons. Under the hood, its tiny 1.3-liter 13B twin-rotor engine screamed past 9,000 RPM, churning out insane twin-turbo power. Mazda built a rotary masterpiece that humiliated supercars. So, RX-7 or Supra? Which one would you choose? Drop your vote below!",
+  "rate": "+12%",
+  "narration": "They banned this car from racing because it was simply too fast. The Mazda RX seven didn't have normal pistons. Under the hood, its tiny 1.3-liter 13B twin-rotor screamed past nine thousand R-P-M, churning out insane twin-turbo power. A rotary legend that humiliated supercars. RX seven or Supra—which one wins?",
   "scenes": [
     {
       "start": 0.0,
@@ -38,10 +38,10 @@
       "type": "impact",
       "sfx": "slam",
       "shake": true,
-      "stamp": "RX-7 OR SUPRA?",
+      "badge": "RX-7 OR SUPRA?",
       "tag": "THE ROTARY LEGEND",
       "title": "WHICH ONE WINS?",
-      "subtitle": "Drop Your Vote Below! 👇",
+      "subtitle": "Drop Your Vote in Comments!",
       "accent": [52, 211, 153]
     }
   ]
