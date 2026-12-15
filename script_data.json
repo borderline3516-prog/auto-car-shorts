@@ -1,7 +1,7 @@
 {
   "voice": "en-US-ChristopherNeural",
   "rate": "+12%",
-  "narration": "They banned this car from racing because it was simply too fast. The Mazda RX seven didn't have normal pistons. Under the hood, its tiny 1.3-liter 13B twin-rotor screamed past nine thousand R-P-M, churning out insane twin-turbo power. A rotary legend that humiliated supercars. RX seven or Supra—which one wins?",
+  "narration": "They banned this car from racing because it was simply too fast. Instead of pistons, the Mazda RX seven used a tiny 1.3-liter twin-rotor engine that screamed past nine thousand R-P-M. Twin turbos turned this lightweight JDM icon into a supercar killer. RX seven or Supra—which legend wins?",
   "scenes": [
     {
       "start": 0.0,
@@ -14,13 +14,13 @@
       "accent": [251, 146, 60]
     },
     {
-      "trigger_word": "hood",
+      "trigger_word": "pistons",
       "type": "engine",
       "sfx": "turbo",
       "shake": true,
-      "tag": "ROTARY ENGINE",
+      "tag": "WANKEL ROTARY",
       "title": "13B TWIN-ROTOR",
-      "subtitle": "No Pistons • Triangular Rotors",
+      "subtitle": "1.3L • No Pistons • Twin-Turbo",
       "accent": [56, 189, 248]
     },
     {
@@ -30,17 +30,17 @@
       "shake": true,
       "tag": "9,000 RPM REDLINE",
       "title": "ROTARY SCREAM",
-      "subtitle": "Twin-Turbo Sequential Power",
+      "subtitle": "High-Revving Twin-Turbo Boost",
       "accent": [244, 63, 94]
     },
     {
-      "trigger_word": "supra",
-      "lead_in": 0.55,
+      "trigger_word": "killer",
+      "lead_in": 0.10,
       "type": "impact",
       "sfx": "slam",
       "shake": true,
-      "badge": "RX-7 OR SUPRA?",
-      "tag": "THE ROTARY LEGEND",
+      "stamp": "LEGEND!",
+      "tag": "RX-7 VS SUPRA",
       "title": "WHICH ONE WINS?",
       "subtitle": "Drop Your Vote in Comments!",
       "accent": [52, 211, 153]
