@@ -1,52 +1,48 @@
 {
   "voice": "en-US-ChristopherNeural",
   "rate": "+10%",
-  "narration": "In 1993, Toyota built an engine that embarrassed million-dollar supercars. On paper, the Supra Mark Four made 276 horsepower. Inside, its twin-turbo 2JZ could handle over 1,000 horsepower on stock parts, becoming a street racing legend.",
+  "narration": "They banned this car from racing because it was simply too fast. The Mazda RX-7 didn't have normal pistons. Under the hood, its tiny 1.3-liter 13B twin-rotor engine screamed past 9,000 RPM, churning out insane twin-turbo power. Mazda built a rotary masterpiece that humiliated supercars. So, RX-7 or Supra? Which one would you choose? Drop your vote below!",
   "scenes": [
     {
       "start": 0.0,
       "type": "chase",
-      "image": "scene_1.jpg",
       "sfx": "whoosh",
       "shake": false,
-      "tag": "1993 JDM ICON",
-      "title": "TOYOTA SUPRA MK4",
-      "subtitle": "276 HP On Paper • Built For More",
+      "tag": "BANNED FROM RACING",
+      "title": "MAZDA RX-7 FD3S",
+      "subtitle": "1990s JDM Icon • Pure Rotary Power",
       "accent": [251, 146, 60]
     },
     {
-      "trigger_word": "made",
+      "trigger_word": "hood",
       "type": "engine",
-      "image": "scene_2.jpg",
       "sfx": "turbo",
       "shake": true,
-      "tag": "ENGINE X-RAY",
-      "title": "2JZ-GTE TWIN-TURBO",
-      "subtitle": "3.0L Inline-6 • Cast-Iron Block",
+      "tag": "ROTARY ENGINE",
+      "title": "13B TWIN-ROTOR",
+      "subtitle": "No Pistons • Triangular Rotors",
       "accent": [56, 189, 248]
     },
     {
-      "trigger_word": "handle",
+      "trigger_word": "screamed",
       "type": "dyno",
-      "image": "scene_3.jpg",
       "sfx": "dyno",
       "shake": true,
-      "tag": "DYNO TEST",
-      "title": "1,000+ HP STOCK BLOCK",
-      "subtitle": "Over-Engineered By Toyota",
-      "accent": [52, 211, 153]
+      "tag": "9,000 RPM REDLINE",
+      "title": "ROTARY SCREAM",
+      "subtitle": "Twin-Turbo Sequential Power",
+      "accent": [244, 63, 94]
     },
     {
-      "trigger_word": "legend",
+      "trigger_word": "humiliated",
       "type": "impact",
-      "image": "scene_4.jpg",
       "sfx": "slam",
       "shake": true,
-      "stamp": "LEGEND!",
-      "tag": "HALL OF FAME",
-      "title": "STREET RACING KING",
-      "subtitle": "The Untouchable 90s Icon",
-      "accent": [244, 63, 94]
+      "stamp": "RX-7 OR SUPRA?",
+      "tag": "THE ROTARY LEGEND",
+      "title": "WHICH ONE WINS?",
+      "subtitle": "Drop Your Vote Below! 👇",
+      "accent": [52, 211, 153]
     }
   ]
 }
