@@ -26,15 +26,14 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     ]
     for path in candidates:
         if os.path.exists(path):
-            return ImageFont.truetype(path, size)
+            return ImageFont.try_type(path, size) if hasattr(ImageFont, "try_type") else ImageFont.truetype(path, size)
     return ImageFont.load_default()
 
 
-FONT_STAMP = load_font(76)
+FONT_STAMP = load_font(74)
 FONT_TITLE = load_font(44)
 FONT_SUB = load_font(29)
 FONT_TAG = load_font(24)
-FONT_GAUGE = load_font(36)
 
 
 def format_ass_time(seconds: float) -> str:
@@ -66,7 +65,6 @@ def load_and_fit_image(path: str) -> Image.Image:
 
 
 def score_image_for_scene(img: Image.Image) -> dict:
-    """Görselin renk imzasına bakarak hangi sahneye ait olduğunu puanlar."""
     small = img.convert("RGB").resize((108, 192))
     px = small.load()
 
@@ -83,28 +81,27 @@ def score_image_for_scene(img: Image.Image) -> dict:
     for y in range(115, 148):
         for x in range(15, 68):
             r, g, b = px[x, y]
-            if b - r > 35 and b > 115:
+            if b - r > 30 and b > 110:
                 cyan_hood += 1
     xray_score = float(cyan_hood)
 
-    top_luma = 0.0
+    gauge_bright = 0
+    for y in range(80, 115):
+        for x in range(65, 100):
+            r, g, b = px[x, y]
+            if r > 160 and g < 60 and b < 60:
+                gauge_bright += 1
+    dyno_score = float(gauge_bright) * 2.5
+
+    top_dark = 0.0
     cnt_top = 0
-    for y in range(10, 65):
-        for x in range(10, 98):
+    for y in range(10, 60):
+        for x in range(15, 95):
             r, g, b = px[x, y]
-            top_luma += (r + g + b) / 3.0
+            top_dark += (r + g + b) / 3.0
             cnt_top += 1
-    avg_top_luma = top_luma / max(1, cnt_top)
-
-    right_cyan = 0
-    for y in range(118, 148):
-        for x in range(68, 102):
-            r, g, b = px[x, y]
-            if b - r > 45 and b > 120:
-                right_cyan += 1
-
-    dyno_score = avg_top_luma - (right_cyan * 0.4)
-    impact_score = right_cyan * 1.5 - avg_top_luma
+    avg_top_dark = top_dark / max(1, cnt_top)
+    impact_score = (100.0 - avg_top_dark) * 1.2
 
     return {
         "chase": sunset_score,
@@ -115,7 +112,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
 
 
 def discover_all_scene_images(scenes: list):
-    """Klasördeki görselleri bulur ve içeriklerine göre doğru sahnelere otomatik eşleştirir."""
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
     pool = []
     for folder in ("assets", "."):
@@ -133,7 +129,7 @@ def discover_all_scene_images(scenes: list):
             sc["_bg_img"] = None
         return
 
-    priority_types = ["chase", "engine", "impact", "dyno"]
+    priority_types = ["chase", "engine", "dyno", "impact"]
     assigned = {}
 
     for stype in priority_types:
@@ -166,7 +162,7 @@ def discover_all_scene_images(scenes: list):
             sc["_bg_img"] = None
 
 
-def build_clean_subtitle_groups(word_events: list, max_chars: int = 20) -> list:
+def build_clean_subtitle_groups(word_events: list, max_chars: int = 18) -> list:
     groups = []
     current = []
 
@@ -183,7 +179,7 @@ def build_clean_subtitle_groups(word_events: list, max_chars: int = 20) -> list:
             pause_gap = ev["start"] - prev_ev["end"]
             prev_has_punct = prev_ev["word"].strip().endswith((".", ",", "!", "?", ";", ":"))
 
-            if len(candidate_text) > max_chars or len(current) >= 3 or prev_has_punct or pause_gap >= 0.16:
+            if len(candidate_text) > max_chars or len(current) >= 3 or prev_has_punct or pause_gap >= 0.15:
                 groups.append(current)
                 current = [ev]
             else:
@@ -249,12 +245,12 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Liberation Sans,64,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,5,2,8,50,50,150,1
+Style: Default,Liberation Sans,66,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,5,2,8,50,50,150,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    groups = build_clean_subtitle_groups(word_events, max_chars=20)
+    groups = build_clean_subtitle_groups(word_events, max_chars=18)
     lines = []
 
     for i, group in enumerate(groups):
@@ -460,131 +456,7 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
             )
 
 
-def draw_mascot_character(
-    ov_draw: ImageDraw.ImageDraw,
-    t: float,
-    is_speaking: bool,
-    hip_x: float,
-    roof_y: float,
-    scale: float,
-    pose: str,
-    facing: int = 1
-):
-    """Kanal maskotu kırmızı atkılı karakterin el hareketleri ve konuşma animasyonu."""
-    step_bounce = abs(math.sin(t * 7.5)) * 7.0 * scale if pose == "point_forward" else math.sin(t * 10.0) * 4.5 * scale
-    hy = roof_y - 96.0 * scale - step_bounce
-
-    lean = 14.0 * scale * facing if pose in ("point_engine_left", "point_forward", "point_gauge") else 0.0
-    sx = hip_x + lean
-    sy = hy - 84.0 * scale
-    head_x = sx + 5.0 * scale * facing
-    head_y = sy - 48.0 * scale
-
-    # Rüzgârda dalgalanan ikonik kırmızı atkı (bakış yönünün tersine uçar)
-    wind_dir = -facing
-    w1 = math.sin(t * 19.0) * 14.0 * scale
-    w2 = math.cos(t * 16.0) * 19.0 * scale
-    scarf = [
-        (sx - 6.0 * scale * wind_dir, sy - 6.0 * scale),
-        (sx + 74.0 * scale * wind_dir, sy - 18.0 * scale + w1),
-        (sx + 142.0 * scale * wind_dir, sy - 6.0 * scale + w2),
-        (sx + 132.0 * scale * wind_dir, sy + 14.0 * scale + w2),
-        (sx + 68.0 * scale * wind_dir, sy + 6.0 * scale + w1),
-        (sx - 2.0 * scale * wind_dir, sy + 8.0 * scale),
-    ]
-    ov_draw.polygon(scarf, fill=(235, 42, 48, 255), outline=(12, 15, 22, 255), width=max(2, int(4 * scale)))
-
-    # Bacaklar ve kırmızı ayakkabılar (tavana sağlam basar)
-    w_leg_out = max(4, int(15 * scale))
-    w_leg_in = max(2, int(8 * scale))
-    for spread in (-22.0 * scale, 24.0 * scale):
-        fx = hip_x + spread
-        fy = roof_y
-        kx = hip_x + spread * 0.6 + 6.0 * scale * facing
-        ky = (hy + fy) * 0.5
-        ov_draw.line([(hip_x, hy), (kx, ky), (fx, fy)], fill=(12, 15, 22, 255), width=w_leg_out)
-        ov_draw.line([(hip_x, hy), (kx, ky), (fx, fy)], fill=(248, 250, 255, 255), width=w_leg_in)
-        ov_draw.line(
-            [(fx - 6.0 * scale, fy), (fx + 16.0 * scale * facing, fy)],
-            fill=(235, 42, 48, 255), width=max(3, int(9 * scale))
-        )
-
-    # Gövde
-    ov_draw.line([(hip_x, hy), (sx, sy)], fill=(12, 15, 22, 255), width=max(5, int(17 * scale)))
-    ov_draw.line([(hip_x, hy), (sx, sy)], fill=(248, 250, 255, 255), width=max(3, int(10 * scale)))
-
-    # Sahneye özel el hareketleri (jestler)
-    gw = math.sin(t * 12.0) * 14.0 * scale
-    if pose == "point_engine_left":
-        # Sol-aşağı kaputtaki 2JZ turboları gösterir
-        lead_elb = (sx - 56.0 * scale, sy + 34.0 * scale)
-        lead_hnd = (sx - 122.0 * scale, sy + 88.0 * scale + gw * 0.45)
-        back_elb = (sx + 38.0 * scale, sy - 22.0 * scale)
-        back_hnd = (sx + 54.0 * scale, sy - 66.0 * scale + gw)
-    elif pose == "point_gauge":
-        # Sağ-yukarı canlı WHP DYNO ibresini işaret eder, diğer eliyle egzoz alevlerini gösterir
-        lead_elb = (sx + 62.0 * scale, sy - 38.0 * scale)
-        lead_hnd = (sx + 132.0 * scale, sy - 86.0 * scale + gw * 0.5)
-        back_elb = (sx - 52.0 * scale, sy + 24.0 * scale)
-        back_hnd = (sx - 106.0 * scale, sy + 64.0 * scale - gw * 0.4)
-    elif pose == "celebrate":
-        # Finalde iki el havada zafer hareketi
-        lead_elb = (sx + 44.0 * scale, sy - 38.0 * scale)
-        lead_hnd = (sx + 68.0 * scale, sy - 94.0 * scale + gw)
-        back_elb = (sx - 44.0 * scale, sy - 38.0 * scale)
-        back_hnd = (sx - 68.0 * scale, sy - 94.0 * scale - gw)
-    else:
-        # Otoyolda ileri doğru yol gösterip heyecanla el sallar
-        lead_elb = (sx + 52.0 * scale * facing, sy - 10.0 * scale)
-        lead_hnd = (sx + 108.0 * scale * facing, sy - 32.0 * scale + gw)
-        back_elb = (sx - 34.0 * scale * facing, sy + 26.0 * scale)
-        back_hnd = (hip_x - 10.0 * scale * facing, hy - 8.0 * scale)
-
-    w_arm_out = max(4, int(14 * scale))
-    w_arm_in = max(2, int(7 * scale))
-    for elb, hnd in ((back_elb, back_hnd), (lead_elb, lead_hnd)):
-        ov_draw.line([(sx, sy), elb, hnd], fill=(12, 15, 22, 255), width=w_arm_out)
-        ov_draw.line([(sx, sy), elb, hnd], fill=(248, 250, 255, 255), width=w_arm_in)
-        hr = 7.5 * scale
-        ov_draw.ellipse(
-            [hnd[0] - hr, hnd[1] - hr, hnd[0] + hr, hnd[1] + hr],
-            fill=(248, 250, 255, 255), outline=(12, 15, 22, 255), width=max(2, int(3 * scale))
-        )
-
-    # İşaret parmağı uzantısı (gösterme sahnelerinde net vurgulu el hareketi)
-    if pose in ("point_engine_left", "point_gauge", "point_forward"):
-        dir_x = -1.0 if pose == "point_engine_left" else (1.0 if pose == "point_gauge" else float(facing))
-        dir_y = 0.75 if pose == "point_engine_left" else (-0.65 if pose == "point_gauge" else -0.25)
-        tip = (lead_hnd[0] + dir_x * 20.0 * scale, lead_hnd[1] + dir_y * 20.0 * scale)
-        ov_draw.line([lead_hnd, tip], fill=(12, 15, 22, 255), width=max(3, int(9 * scale)))
-        ov_draw.line([lead_hnd, tip], fill=(248, 250, 255, 255), width=max(2, int(5 * scale)))
-
-    # Kafa, gözler ve konuşmaya duyarlı ağız
-    hr = 36.0 * scale
-    ov_draw.ellipse(
-        [head_x - hr, head_y - hr, head_x + hr, head_y + hr],
-        fill=(250, 252, 255, 255), outline=(12, 15, 22, 255), width=max(3, int(5 * scale))
-    )
-    er = 4.5 * scale
-    eye1_x = head_x + 6.0 * scale * facing
-    eye2_x = head_x + 20.0 * scale * facing
-    ov_draw.ellipse([eye1_x - er, head_y - 10.0 * scale - er, eye1_x + er, head_y - 10.0 * scale + er], fill=(12, 15, 22, 255))
-    ov_draw.ellipse([eye2_x - er, head_y - 10.0 * scale - er, eye2_x + er, head_y - 10.0 * scale + er], fill=(12, 15, 22, 255))
-
-    m_x0 = min(eye1_x, eye2_x)
-    m_x1 = max(eye1_x, eye2_x) + 4.0 * scale
-    if is_speaking:
-        mo = (5.0 + abs(math.sin(t * 28.0)) * 10.0) * scale
-        ov_draw.ellipse(
-            [m_x0, head_y + 5.0 * scale, m_x1, head_y + 5.0 * scale + mo],
-            fill=(215, 45, 55, 255), outline=(12, 15, 22, 255), width=max(2, int(3 * scale))
-        )
-    else:
-        ov_draw.arc([m_x0, head_y + 3.0 * scale, m_x1, head_y + 15.0 * scale], start=10, end=170, fill=(12, 15, 22, 255), width=max(2, int(3 * scale)))
-
-
 def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
-    """Mekanik çizgisiz temiz üst teknik bilgi kartı (hedefi artık karakter eliyle gösterir)."""
     title = scene.get("title", "")
     if not title:
         return
@@ -613,7 +485,7 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
     ov_draw.text((x0 + 42, y0 + 106), scene.get("subtitle", ""), font=FONT_SUB, fill=(205, 220, 245, af))
 
 
-def draw_scene_frame(t: float, is_speaking: bool, scene: dict) -> bytes:
+def draw_scene_frame(t: float, scene: dict) -> bytes:
     stype = scene.get("type", "chase")
     elapsed = max(0.0, t - scene["start"])
     bg_img = scene.get("_bg_img")
@@ -633,41 +505,27 @@ def draw_scene_frame(t: float, is_speaking: bool, scene: dict) -> bytes:
     if stype == "chase":
         draw_anime_speed_lines(ov_draw, t, intensity=1.0, tint=(255, 220, 175))
         draw_hud_card(ov_draw, t, scene)
-        draw_mascot_character(ov_draw, t, is_speaking, hip_x=575, roof_y=1235, scale=0.88, pose="point_forward", facing=-1)
 
     elif stype == "engine":
         pulse_a = int(32 + 24 * math.sin(t * 18.0))
         ov_draw.ellipse([180, 1020, 880, 1520], fill=(56, 189, 248, pulse_a))
         draw_anime_speed_lines(ov_draw, t, intensity=1.2, tint=(56, 189, 248))
         draw_hud_card(ov_draw, t, scene)
-        draw_mascot_character(ov_draw, t, is_speaking, hip_x=645, roof_y=948, scale=0.92, pose="point_engine_left", facing=-1)
 
     elif stype == "dyno":
-        prog = min(1.0, elapsed / 1.4)
-        hp_val = int(276 + (1040 - 276) * (prog ** 0.75) + math.sin(t * 35.0) * 14)
-        gx, gy = 845, 855
-        ov_draw.ellipse([gx - 128, gy - 128, gx + 128, gy + 128], fill=(10, 16, 30, 235), outline=(52, 211, 153, 255), width=6)
-        ov_draw.arc([gx - 104, gy - 104, gx + 104, gy + 104], start=140, end=40, fill=(38, 52, 75, 255), width=14)
-        sweep_end = 140 + int(260 * prog)
-        ov_draw.arc([gx - 104, gy - 104, gx + 104, gy + 104], start=140, end=sweep_end, fill=(244, 63, 94, 255), width=14)
-        ov_draw.text((gx - 68, gy - 26), f"{hp_val}", font=FONT_GAUGE, fill=(255, 255, 255, 255))
-        ov_draw.text((gx - 52, gy + 24), "WHP DYNO", font=FONT_TAG, fill=(52, 211, 153, 255))
-
         flame_a = int(45 + 35 * math.sin(t * 42.0))
         ov_draw.ellipse([20, 1340, 290, 1540], fill=(251, 146, 60, flame_a))
         draw_hud_card(ov_draw, t, scene)
-        draw_mascot_character(ov_draw, t, is_speaking, hip_x=515, roof_y=1125, scale=0.90, pose="point_gauge", facing=1)
 
     elif stype == "impact":
-        stamp_text = scene.get("stamp", "LEGEND!")
+        stamp_text = scene.get("stamp", "RX-7 OR SUPRA?")
         if stamp_text:
-            sx0, sy0, sx1, sy1 = 230, 725, 850, 865
+            sx0, sy0, sx1, sy1 = 200, 725, 880, 865
             ov_draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=18, fill=(225, 29, 72, 235), outline=(255, 255, 255, 255), width=7)
             bbox = ov_draw.textbbox((0, 0), stamp_text.upper(), font=FONT_STAMP)
             tw = bbox[2] - bbox[0]
-            ov_draw.text(((W - tw) // 2, 752), stamp_text.upper(), font=FONT_STAMP, fill=(255, 255, 255, 255))
+            ov_draw.text(((W - tw) // 2, 754), stamp_text.upper(), font=FONT_STAMP, fill=(255, 255, 255, 255))
         draw_hud_card(ov_draw, t, scene)
-        draw_mascot_character(ov_draw, t, is_speaking, hip_x=445, roof_y=1175, scale=0.92, pose="celebrate", facing=1)
 
     if elapsed < 0.14:
         flash_alpha = int((1.0 - elapsed / 0.14) * 95)
@@ -698,7 +556,7 @@ def draw_scene_frame(t: float, is_speaking: bool, scene: dict) -> bytes:
     return final_img.tobytes()
 
 
-def render_animated_video(audio_path: str, sfx_path: str, ass_path: str, word_events: list, total_duration: float, scenes: list):
+def render_animated_video(audio_path: str, sfx_path: str, ass_path: str, total_duration: float, scenes: list):
     final_dur = total_duration + 0.15
     total_frames = int(final_dur * FPS)
     ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
@@ -726,16 +584,11 @@ def render_animated_video(audio_path: str, sfx_path: str, ass_path: str, word_ev
     ]
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    ev_idx = 0
-    num_ev = len(word_events)
 
     for frame_idx in range(total_frames):
         t = frame_idx / FPS
-        while ev_idx < num_ev and word_events[ev_idx]["end"] < t:
-            ev_idx += 1
-        is_speaking = ev_idx < num_ev and (word_events[ev_idx]["start"] - 0.04 <= t <= word_events[ev_idx]["end"] + 0.04)
         active_scene = get_active_scene(t, scenes)
-        frame_bytes = draw_scene_frame(t, is_speaking, active_scene)
+        frame_bytes = draw_scene_frame(t, active_scene)
         proc.stdin.write(frame_bytes)
 
     proc.stdin.close()
@@ -771,8 +624,8 @@ async def main():
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.25, scenes)
 
-    print(f"3/3 2.5D Anime + Karakterli Toyota Supra MK4 render alınıyor ({duration:.2f} sn)...")
-    render_animated_video(audio_path, sfx_path, ass_path, word_events, duration, scenes)
+    print(f"3/3 2.5D Anime Toyota RX-7 FD3S render alınıyor ({duration:.2f} sn)...")
+    render_animated_video(audio_path, sfx_path, ass_path, duration, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
 
