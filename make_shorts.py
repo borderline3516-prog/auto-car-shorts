@@ -7,6 +7,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 import wave
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
@@ -16,6 +17,16 @@ W, H = 1080, 1920
 FPS = 24
 SAMPLE_RATE = 44100
 RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+
+
+def ensure_hf_client():
+    try:
+        from huggingface_hub import InferenceClient
+        return InferenceClient
+    except ImportError:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"])
+        from huggingface_hub import InferenceClient
+        return InferenceClient
 
 
 def load_font(size: int) -> ImageFont.FreeTypeFont:
@@ -54,8 +65,8 @@ def get_audio_duration(audio_path: str) -> float:
     return float(subprocess.check_output(cmd).decode().strip())
 
 
-def load_and_fit_image(path: str) -> Image.Image:
-    img = Image.open(path).convert("RGBA")
+def fit_pil_image(img: Image.Image) -> Image.Image:
+    img = img.convert("RGBA")
     src_w, src_h = img.size
     scale = max(W / src_w, H / src_h)
     new_w, new_h = int(round(src_w * scale)), int(round(src_h * scale))
@@ -65,127 +76,123 @@ def load_and_fit_image(path: str) -> Image.Image:
     return img.crop((left, top, left + W, top + H))
 
 
-def score_image_for_scene(img: Image.Image) -> dict:
-    """4 sahne görselini ayırt edici bölgelerinden hatasız eşleştirir."""
-    small = img.convert("RGB").resize((108, 192))
-    px = small.load()
-
-    # 1. Gün batımı Tokyo otoyol (ufuk çizgisinde sıcak turuncu gökyüzü)
-    sunset_diff = 0.0
-    cnt_sky = 0
-    for y in range(75, 112):
-        for x in range(10, 98):
-            r, g, b = px[x, y]
-            sunset_diff += (r - b)
-            cnt_sky += 1
-    sunset_score = sunset_diff / max(1, cnt_sky)
-
-    # 2. X-Ray Rotary motor (yalnızca kaput dikdörtgeninde x:24..62, y:122..142 mavi/camgöbeği)
-    cyan_hood = 0
-    for y in range(122, 142):
-        for x in range(24, 62):
-            r, g, b = px[x, y]
-            if b > r + 15:
-                cyan_hood += 1
-    xray_score = float(cyan_hood)
-
-    # 3. Dyno garajı (üst tavanda mavi gece gökyüzü yerine nötr siyah/koyu gri tavan)
-    neutral_ceiling = 0
-    for y in range(10, 50):
-        for x in range(10, 98):
-            r, g, b = px[x, y]
-            if r < 45 and abs(b - r) < 10:
-                neutral_ceiling += 1
-    dyno_score = float(neutral_ceiling)
-
-    # 4. Final enerji patlaması (alt asfaltta y:155..188 kırmızı ve mavi enerji çizgileri)
-    energy_px = 0
-    for y in range(155, 188):
-        for x in range(5, 103):
-            r, g, b = px[x, y]
-            if b > 165 or (r > 185 and b < 90):
-                energy_px += 1
-    impact_score = float(energy_px)
-
-    return {
-        "chase": sunset_score,
-        "engine": xray_score,
-        "dyno": dyno_score,
-        "impact": impact_score,
-    }
+def load_and_fit_image(path: str) -> Image.Image:
+    return fit_pil_image(Image.open(path))
 
 
-def discover_all_scene_images(scenes: list):
+def natural_sort_key(text: str):
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
+
+
+def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str) -> Image.Image | None:
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
+    if not hf_token or not prompt:
+        return None
+
+    InferenceClient = ensure_hf_client()
+    client = InferenceClient(token=hf_token)
+
+    models = [
+        "black-forest-labs/FLUX.1-schnell",
+        "stabilityai/stable-diffusion-xl-base-1.0",
+    ]
+
+    for model_id in models:
+        try:
+            print(f"Sahne {scene_idx + 1} AI ile çiziliyor ({model_id})...")
+            try:
+                raw_img = client.text_to_image(prompt, model=model_id, width=768, height=1344)
+            except TypeError:
+                raw_img = client.text_to_image(prompt, model=model_id)
+
+            save_path = os.path.join(temp_dir, f"ai_scene_{scene_idx + 1}.png")
+            raw_img.save(save_path)
+            return fit_pil_image(raw_img)
+        except Exception as exc:
+            print(f"UYARI ({model_id}): {exc}")
+
+    return None
+
+
+def prepare_scene_images(scenes: list, temp_dir: str):
+    """Önce assets/ içindeki manuel görsellere bakar; yoksa HF_TOKEN ile AI sahnelerini otomatik üretir."""
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
-    pool = []
-
     search_folders = ["assets"] if os.path.isdir("assets") else ["."]
+    all_files = []
+
     for folder in search_folders:
-        for fname in sorted(os.listdir(folder)):
+        for fname in sorted(os.listdir(folder), key=natural_sort_key):
             if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
-                full_p = os.path.join(folder, fname)
-                img = load_and_fit_image(full_p)
-                scores = score_image_for_scene(img)
-                pool.append({"path": full_p, "img": img, "scores": scores, "used": False})
+                all_files.append(os.path.join(folder, fname))
 
-    print(f"Depoda {len(pool)} adet sahne görseli bulundu: {[p['path'] for p in pool]}")
-    if not pool:
-        for sc in scenes:
-            sc["_bg_img"] = None
-        return
-
-    # Önce en belirgin 3 sahneyi (chase -> engine -> dyno) kilitle, kalan 4. görseli impact'e ver
-    priority_types = ["chase", "engine", "dyno", "impact"]
-    assigned = {}
-
-    for stype in priority_types:
-        best_item = None
-        best_val = -1e9
-        for item in pool:
-            if item["used"]:
-                continue
-            val = item["scores"].get(stype, 0.0)
-            if val > best_val:
-                best_val = val
-                best_item = item
-        if best_item is not None:
-            best_item["used"] = True
-            assigned[stype] = best_item
-
+    used_paths = set()
     for idx, sc in enumerate(scenes):
-        stype = sc.get("type", "chase")
-        chosen = assigned.get(stype)
-        if chosen is None:
-            for item in pool:
-                if not item["used"]:
-                    item["used"] = True
-                    chosen = item
+        target_num = str(idx + 1)
+        chosen_path = None
+
+        for p in all_files:
+            if p in used_paths:
+                continue
+            stem = os.path.splitext(os.path.basename(p))[0].lower()
+            if stem in (target_num, f"scene_{target_num}", f"scene{target_num}", f"sahne_{target_num}"):
+                chosen_path = p
+                break
+
+        if chosen_path is None:
+            for p in all_files:
+                if p not in used_paths:
+                    chosen_path = p
                     break
-        if chosen is not None:
-            print(f"Sahne {idx + 1} ({stype}) eşleşti -> {chosen['path']}")
-            sc["_bg_img"] = chosen["img"]
+
+        if chosen_path is not None:
+            used_paths.add(chosen_path)
+            print(f"Sahne {idx + 1} manuel görselden yüklendi -> {chosen_path}")
+            sc["_bg_img"] = load_and_fit_image(chosen_path)
         else:
-            sc["_bg_img"] = None
+            ai_img = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir)
+            sc["_bg_img"] = ai_img
 
 
 def normalize_word_events(word_events: list) -> list:
+    pair_map = {
+        ("rx", "seven"): "RX-7",
+        ("v", "ten"): "V10",
+        ("v", "eight"): "V8",
+        ("v", "twelve"): "V12",
+        ("r", "thirty-four"): "R34",
+        ("r", "thirty-two"): "R32",
+    }
+    single_map = {
+        "r-p-m": "RPM",
+        "a-b-s": "ABS",
+        "g-t-r": "GT-R",
+        "h-p": "HP",
+        "m-p-h": "MPH",
+    }
+
     merged = []
     i = 0
     while i < len(word_events):
         cur = dict(word_events[i])
-        w_low = cur["word"].strip().lower()
-        if w_low == "rx" and i + 1 < len(word_events):
+        raw_cur = cur["word"].strip()
+        w_low = re.sub(r"[^a-z0-9\-]", "", raw_cur.lower())
+
+        if i + 1 < len(word_events):
             nxt = word_events[i + 1]
-            nxt_clean = nxt["word"].strip()
-            if nxt_clean.lower().startswith("seven"):
-                suffix = nxt_clean[5:]
-                cur["word"] = "RX-7" + suffix
+            raw_nxt = nxt["word"].strip()
+            nxt_low = re.sub(r"[^a-z0-9\-]", "", raw_nxt.lower())
+            if (w_low, nxt_low) in pair_map:
+                punct = re.sub(r"[A-Za-z0-9\-]", "", raw_nxt)
+                cur["word"] = pair_map[(w_low, nxt_low)] + punct
                 cur["end"] = nxt["end"]
                 merged.append(cur)
                 i += 2
                 continue
-        if w_low.startswith("r-p-m"):
-            cur["word"] = "RPM" + cur["word"].strip()[5:]
+
+        if w_low in single_map:
+            punct = re.sub(r"[A-Za-z0-9\-]", "", raw_cur)
+            cur["word"] = single_map[w_low] + punct
+
         merged.append(cur)
         i += 1
     return merged
@@ -411,7 +418,7 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
         phase = 0.0
         for i in range(rev_len):
             p = i / rev_len
-            freq = 120.0 + 340.0 * (p ** 1.2)
+            freq = 110.0 + 320.0 * (p ** 1.2)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
             env = math.sin(min(1.0, p * 5.0) * math.pi * 0.5) * (1.0 - max(0.0, (p - 0.88) / 0.12))
             tone = math.sin(phase) * 0.6 + math.sin(phase * 2.0) * 0.3
@@ -487,11 +494,15 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
             )
 
 
-def draw_dyno_gauge(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
-    """3. sahnede boş üst garaj duvarına tek, net Supra tarzı animasyonlu 9.000 RPM devir saati çizer."""
+def draw_dyno_gauge(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float, scene: dict):
     gx, gy, r = 840, 760, 118
+    gauge_max = int(scene.get("gauge_max", 9000))
+    gauge_unit = str(scene.get("gauge_unit", "RPM")).upper()
+    gauge_min = int(gauge_max * 0.35)
+
     prog = min(1.0, elapsed / 1.25)
-    rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 150)
+    jitter = math.sin(t * 45.0) * (gauge_max * 0.016)
+    cur_val = int(gauge_min + (gauge_max - gauge_min) * (prog ** 0.72) + jitter)
 
     ov_draw.ellipse([gx - r - 10, gy - r - 10, gx + r + 10, gy + r + 10], fill=(244, 63, 94, 55))
     ov_draw.ellipse([gx - r, gy - r, gx + r, gy + r], fill=(10, 16, 30, 232), outline=(244, 63, 94, 255), width=6)
@@ -512,10 +523,10 @@ def draw_dyno_gauge(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
     ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 250), width=6)
     ov_draw.ellipse([gx - 12, gy - 12, gx + 12, gy + 12], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
 
-    rpm_text = f"{rpm_val} RPM"
-    bbox = ov_draw.textbbox((0, 0), rpm_text, font=FONT_RPM)
+    val_text = f"{cur_val} {gauge_unit}"
+    bbox = ov_draw.textbbox((0, 0), val_text, font=FONT_RPM)
     tw = bbox[2] - bbox[0]
-    ov_draw.text((gx - tw // 2, gy + 38), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
+    ov_draw.text((gx - tw // 2, gy + 38), val_text, font=FONT_RPM, fill=(255, 230, 120, 255))
 
 
 def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
@@ -573,7 +584,7 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "dyno":
-        draw_dyno_gauge(ov_draw, t, elapsed)
+        draw_dyno_gauge(ov_draw, t, elapsed, scene)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "impact":
@@ -678,12 +689,12 @@ async def main():
 
     duration = get_audio_duration(audio_path)
     scenes = resolve_scene_timings(data.get("scenes", []), word_events, duration)
-    discover_all_scene_images(scenes)
+    prepare_scene_images(scenes, temp_dir)
 
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
     generate_sfx_track(sfx_path, duration + 0.20, scenes)
 
-    print(f"3/3 Mazda RX-7 FD3S render alınıyor ({duration:.2f} sn)...")
+    print(f"3/3 Gearhead Snapshots render alınıyor ({duration:.2f} sn)...")
     render_animated_video(audio_path, sfx_path, ass_path, duration, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
