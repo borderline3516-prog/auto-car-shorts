@@ -26,14 +26,15 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     ]
     for path in candidates:
         if os.path.exists(path):
-            return ImageFont.try_type(path, size) if hasattr(ImageFont, "try_type") else ImageFont.truetype(path, size)
+            return ImageFont.truetype(path, size)
     return ImageFont.load_default()
 
 
-FONT_STAMP = load_font(74)
+FONT_BADGE = load_font(40)
 FONT_TITLE = load_font(44)
-FONT_SUB = load_font(29)
+FONT_SUB = load_font(28)
 FONT_TAG = load_font(24)
+FONT_RPM = load_font(30)
 
 
 def format_ass_time(seconds: float) -> str:
@@ -64,101 +65,24 @@ def load_and_fit_image(path: str) -> Image.Image:
     return img.crop((left, top, left + W, top + H))
 
 
-def score_image_for_scene(img: Image.Image) -> dict:
-    small = img.convert("RGB").resize((108, 192))
-    px = small.load()
-
-    sunset_diff = 0.0
-    cnt_sky = 0
-    for y in range(60, 105):
-        for x in range(10, 98):
-            r, g, b = px[x, y]
-            sunset_diff += (r - b)
-            cnt_sky += 1
-    sunset_score = sunset_diff / max(1, cnt_sky)
-
-    cyan_hood = 0
-    for y in range(115, 148):
-        for x in range(15, 68):
-            r, g, b = px[x, y]
-            if b - r > 30 and b > 110:
-                cyan_hood += 1
-    xray_score = float(cyan_hood)
-
-    gauge_bright = 0
-    for y in range(80, 115):
-        for x in range(65, 100):
-            r, g, b = px[x, y]
-            if r > 160 and g < 60 and b < 60:
-                gauge_bright += 1
-    dyno_score = float(gauge_bright) * 2.5
-
-    top_dark = 0.0
-    cnt_top = 0
-    for y in range(10, 60):
-        for x in range(15, 95):
-            r, g, b = px[x, y]
-            top_dark += (r + g + b) / 3.0
-            cnt_top += 1
-    avg_top_dark = top_dark / max(1, cnt_top)
-    impact_score = (100.0 - avg_top_dark) * 1.2
-
-    return {
-        "chase": sunset_score,
-        "engine": xray_score,
-        "dyno": dyno_score,
-        "impact": impact_score,
-    }
-
-
 def discover_all_scene_images(scenes: list):
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
-    pool = []
-    for folder in ("assets", "."):
-        if os.path.isdir(folder):
-            for fname in sorted(os.listdir(folder)):
-                if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
-                    full_p = os.path.join(folder, fname)
-                    img = load_and_fit_image(full_p)
-                    scores = score_image_for_scene(img)
-                    pool.append({"path": full_p, "img": img, "scores": scores, "used": False})
-
-    print(f"Depoda {len(pool)} adet sahne görseli bulundu.")
-    if not pool:
-        for sc in scenes:
-            sc["_bg_img"] = None
-        return
-
-    priority_types = ["chase", "engine", "dyno", "impact"]
-    assigned = {}
-
-    for stype in priority_types:
-        best_item = None
-        best_val = -1e9
-        for item in pool:
-            if item["used"]:
-                continue
-            val = item["scores"].get(stype, 0.0)
-            if val > best_val:
-                best_val = val
-                best_item = item
-        if best_item is not None:
-            best_item["used"] = True
-            assigned[stype] = best_item
-
     for idx, sc in enumerate(scenes):
-        stype = sc.get("type", "chase")
-        chosen = assigned.get(stype)
-        if chosen is None:
-            for item in pool:
-                if not item["used"]:
-                    item["used"] = True
-                    chosen = item
+        found_path = None
+        for folder in ("assets", "."):
+            for ext in valid_exts:
+                cand = os.path.join(folder, f"scene_{idx + 1}{ext}")
+                if os.path.exists(cand):
+                    found_path = cand
                     break
-        if chosen is not None:
-            print(f"Sahne {idx + 1} ({stype}) eşleşti -> {chosen['path']}")
-            sc["_bg_img"] = chosen["img"]
+            if found_path:
+                break
+
+        if found_path:
+            print(f"Sahne {idx + 1} yüklendi -> {found_path}")
+            sc["_bg_img"] = load_and_fit_image(found_path)
         else:
+            print(f"UYARI: Sahne {idx + 1} görseli bulunamadı!")
             sc["_bg_img"] = None
 
 
@@ -245,7 +169,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Liberation Sans,66,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,5,2,8,50,50,150,1
+Style: Default,Liberation Sans,66,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,5,2,8,50,50,145,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -262,7 +186,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         else:
             group_end = raw_group_end
 
-        clean_words = [re.sub(r"[{}]", "", w["word"].strip().upper()) for w in group]
+        clean_words = []
+        for w in group:
+            tok = re.sub(r"[{}]", "", w["word"].strip().upper())
+            tok = tok.replace("R-P-M", "RPM").replace("RX SEVEN", "RX-7")
+            clean_words.append(tok)
 
         for w_idx, w_ev in enumerate(group):
             seg_start = group_start if w_idx == 0 else w_ev["start"]
@@ -289,7 +217,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def resolve_scene_timings(scenes: list, word_events: list, total_duration: float) -> list:
     if not scenes:
-        return [{"type": "chase", "start": 0.0, "end": total_duration + 0.5}]
+        return [{"type": "chase", "start": 0.0, "end": total_duration + 0.3}]
 
     resolved = [dict(sc) for sc in scenes]
     resolved[0]["start"] = float(resolved[0].get("start", 0.0))
@@ -306,7 +234,7 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
                     continue
                 clean_w = re.sub(r"[^a-z0-9\-]", "", ev["word"].lower())
                 if trig in clean_w or clean_w == trig:
-                    matched_time = max(min_start, ev["start"] - 0.14)
+                    matched_time = max(min_start, ev["start"] - 0.12)
                     break
 
         if matched_time is not None:
@@ -316,7 +244,7 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
 
     for i in range(len(resolved) - 1):
         resolved[i]["end"] = resolved[i + 1]["start"]
-    resolved[-1]["end"] = total_duration + 0.5
+    resolved[-1]["end"] = total_duration + 0.3
 
     return resolved
 
@@ -333,7 +261,7 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
             math.sin(2.0 * math.pi * 54.0 * rpm_mod * t_sec) * 0.65
             + math.sin(2.0 * math.pi * 108.0 * rpm_mod * t_sec) * 0.35
         )
-        env_all = min(1.0, t_sec / 0.3) * min(1.0, max(0.0, (total_duration - t_sec) / 0.3))
+        env_all = min(1.0, t_sec / 0.25) * min(1.0, max(0.0, (total_duration - t_sec) / 0.25))
         buf[i] = int(hum * env_all * 0.075 * 32767)
 
     def add_sample(idx: int, val: float):
@@ -343,7 +271,7 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
 
     def trigger_whoosh(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
-        length = int(0.32 * SAMPLE_RATE)
+        length = int(0.30 * SAMPLE_RATE)
         lp = 0.0
         for i in range(length):
             p = i / length
@@ -355,21 +283,21 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
 
     def trigger_turbo(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
-        spool_len = int(0.50 * SAMPLE_RATE)
+        spool_len = int(0.45 * SAMPLE_RATE)
         phase = 0.0
         for i in range(spool_len):
             p = i / spool_len
-            freq = 1150.0 + 2850.0 * (p ** 1.3)
+            freq = 1250.0 + 3100.0 * (p ** 1.3)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
             env = (p ** 0.8) * (1.0 - max(0.0, (p - 0.85) / 0.15))
             add_sample(s0 + i, math.sin(phase) * env * 0.22)
 
         bov_start = s0 + spool_len - int(0.04 * SAMPLE_RATE)
-        bov_len = int(0.30 * SAMPLE_RATE)
+        bov_len = int(0.28 * SAMPLE_RATE)
         for i in range(bov_len):
             p = i / bov_len
             env = math.exp(-p * 6.5) * math.sin(min(1.0, p * 12.0) * math.pi * 0.5)
-            flutter = 0.65 + 0.35 * math.sin(2.0 * math.pi * 38.0 * (i / SAMPLE_RATE))
+            flutter = 0.65 + 0.35 * math.sin(2.0 * math.pi * 40.0 * (i / SAMPLE_RATE))
             noise = rng.uniform(-1.0, 1.0)
             add_sample(bov_start + i, noise * env * flutter * 0.52)
 
@@ -379,15 +307,15 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
         phase = 0.0
         for i in range(rev_len):
             p = i / rev_len
-            freq = 95.0 + 240.0 * (p ** 1.15)
+            freq = 120.0 + 340.0 * (p ** 1.2)
             phase += 2.0 * math.pi * freq / SAMPLE_RATE
             env = math.sin(min(1.0, p * 5.0) * math.pi * 0.5) * (1.0 - max(0.0, (p - 0.88) / 0.12))
             tone = math.sin(phase) * 0.6 + math.sin(phase * 2.0) * 0.3
-            add_sample(s0 + i, tone * env * 0.35)
+            add_sample(s0 + i, tone * env * 0.36)
 
-        for pop_offset in (0.92, 1.06):
+        for pop_offset in (0.90, 1.04, 1.16):
             p0 = s0 + int(pop_offset * SAMPLE_RATE)
-            plen = int(0.11 * SAMPLE_RATE)
+            plen = int(0.10 * SAMPLE_RATE)
             for i in range(plen):
                 p = i / plen
                 env = math.exp(-p * 18.0)
@@ -395,7 +323,7 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
 
     def trigger_slam(t_start: float):
         s0 = int(t_start * SAMPLE_RATE)
-        length = int(0.45 * SAMPLE_RATE)
+        length = int(0.42 * SAMPLE_RATE)
         phase = 0.0
         for i in range(length):
             p = i / length
@@ -411,9 +339,9 @@ def generate_sfx_track(sfx_path: str, total_duration: float, scenes: list):
         if idx > 0:
             trigger_whoosh(st)
         if sfx_kind == "turbo":
-            trigger_turbo(st + 0.08)
+            trigger_turbo(st + 0.06)
         elif sfx_kind == "dyno":
-            trigger_dyno(st + 0.06)
+            trigger_dyno(st + 0.05)
         elif sfx_kind == "slam":
             trigger_slam(st + 0.04)
 
@@ -433,27 +361,99 @@ def get_active_scene(t: float, scenes: list) -> dict:
 
 def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: float = 1.0, tint: tuple = (210, 240, 255)):
     bands = [
-        (240, 410),
-        (650, 1080),
-        (1650, 1880),
+        (230, 340),
+        (580, 920),
+        (1640, 1880),
     ]
     streak_idx = 0
     for y_min, y_max in bands:
         span = y_max - y_min
         for k in range(6):
             streak_idx += 1
-            speed = 2150.0 + (streak_idx % 4) * 450.0
+            speed = 2300.0 + (streak_idx % 4) * 480.0
             cycle_w = W + 640.0
             x_head = W + 250.0 - ((t * speed + streak_idx * 317.0) % cycle_w)
-            length = 190.0 + (streak_idx % 5) * 70.0
+            length = 210.0 + (streak_idx % 5) * 75.0
             y_pos = y_min + ((streak_idx * 73) % max(1, span))
-            alpha = int(min(175, (62 + (streak_idx % 4) * 28) * intensity))
+            alpha = int(min(185, (68 + (streak_idx % 4) * 30) * intensity))
             thick = 2 + (streak_idx % 3)
             ov_draw.line(
-                [(x_head, y_pos), (x_head + length, y_pos - 4)],
+                [(x_head, y_pos), (x_head + length, y_pos - 6)],
                 fill=(tint[0], tint[1], tint[2], alpha),
                 width=thick
             )
+
+
+def draw_spinning_rotary_hud(ov_draw: ImageDraw.ImageDraw, t: float, cx: float, cy: float):
+    """2. sahnede motorun üstünde dönen üçgen Wankel rotor animasyonu."""
+    r_outer = 104
+    ov_draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(8, 16, 32, 215), outline=(56, 189, 248, 255), width=5)
+    ov_draw.ellipse([cx - r_outer - 10, cy - r_outer - 10, cx + r_outer + 10, cy + r_outer + 10], outline=(56, 189, 248, 95), width=3)
+
+    # Epitrokoid (rotor yuvası) çerçevesi
+    housing_pts = []
+    for step in range(48):
+        ang = (step / 48.0) * 2.0 * math.pi
+        rx = cx + math.cos(ang) * 76.0 + math.cos(3.0 * ang) * 8.0
+        ry = cy + math.sin(ang) * 66.0 + math.sin(3.0 * ang) * 8.0
+        housing_pts.append((rx, ry))
+    ov_draw.polygon(housing_pts, outline=(125, 211, 252, 180), width=3)
+
+    # Yüksek devirle dönen Reuleaux üçgen rotor
+    spin_ang = t * 9.5
+    ecc_x = math.cos(spin_ang * 3.0) * 9.0
+    ecc_y = math.sin(spin_ang * 3.0) * 9.0
+    rotor_pts = []
+    for corner in range(3):
+        a0 = spin_ang + corner * (2.0 * math.pi / 3.0)
+        a1 = spin_ang + (corner + 1) * (2.0 * math.pi / 3.0)
+        for sub in range(8):
+            frac = sub / 8.0
+            a = a0 + (a1 - a0) * frac
+            bulge = 1.0 + 0.16 * math.sin(frac * math.pi)
+            rad = 64.0 * bulge if sub > 0 else 68.0
+            rotor_pts.append((cx + ecc_x + math.cos(a) * rad, cy + ecc_y + math.sin(a) * rad))
+
+    ov_draw.polygon(rotor_pts, fill=(14, 116, 144, 190), outline=(186, 230, 253, 255), width=4)
+    ov_draw.ellipse([cx + ecc_x - 16, cy + ecc_y - 16, cx + ecc_x + 16, cy + ecc_y + 16], fill=(244, 63, 94, 240), outline=(255, 255, 255, 255), width=3)
+
+
+def draw_live_dyno_effects(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
+    """3. sahnede sağdaki devir saatini canlandırır ve sağ egzozlardan kıvılcım fırlatır."""
+    gx, gy = 842, 888
+    prog = min(1.0, elapsed / 1.35)
+    rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 160)
+
+    # Sağ duvardaki kırmızı devir göstergesinin üstünde canlı dönen ibre ve redline parlaması
+    pulse = int(110 + 95 * math.sin(t * 32.0))
+    ov_draw.arc([gx - 134, gy - 134, gx + 134, gy + 134], start=135, end=45, fill=(244, 63, 94, pulse), width=10)
+
+    needle_deg = 145.0 + 245.0 * prog + math.sin(t * 50.0) * 4.5
+    rad = math.radians(needle_deg)
+    nx = gx + math.cos(rad) * 116.0
+    ny = gy + math.sin(rad) * 116.0
+    ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 245), width=7)
+    ov_draw.ellipse([gx - 14, gy - 14, gx + 14, gy + 14], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
+
+    # Göstergenin hemen altında canlı RPM kutusu
+    ov_draw.rounded_rectangle([gx - 95, gy + 146, gx + 95, gy + 190], radius=10, fill=(10, 16, 30, 230), outline=(244, 63, 94, 255), width=3)
+    rpm_text = f"{rpm_val} RPM"
+    bbox = ov_draw.textbbox((0, 0), rpm_text, font=FONT_RPM)
+    tw = bbox[2] - bbox[0]
+    ov_draw.text((gx - tw // 2, gy + 152), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
+
+    # Sağdaki çift egzozdan (x=660..980, y=1500..1650) fırlayan canlı kıvılcımlar
+    for p_idx in range(18):
+        cycle = (t * 2.8 + p_idx * 0.19) % 1.0
+        origin_x = 665.0 if p_idx % 2 == 0 else 920.0
+        origin_y = 1545.0 if p_idx % 2 == 0 else 1505.0
+        spread_y = ((p_idx * 37) % 90) - 35.0
+        px = origin_x + cycle * 240.0
+        py = origin_y + cycle * (55.0 + spread_y)
+        alpha = int((1.0 - cycle) * 240)
+        sz = max(3, int((1.0 - cycle) * 10))
+        color = (255, 220, 110, alpha) if p_idx % 3 != 0 else (56, 189, 248, alpha)
+        ov_draw.ellipse([px - sz, py - sz, px + sz, py + sz], fill=color)
 
 
 def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
@@ -462,27 +462,37 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
         return
     elapsed = t - scene["start"]
     remaining = scene["end"] - t
-    ease = max(0.0, min(1.0, elapsed / 0.20, remaining / 0.16))
+    ease = max(0.0, min(1.0, elapsed / 0.18, remaining / 0.14))
     if ease <= 0.02:
         return
 
     accent = tuple(scene.get("accent", [56, 189, 248]))
-    card_w, card_h = 560, 162
-    x0 = 260
-    y0 = 425 + (1.0 - ease) * -35.0
+    card_w, card_h = 600, 156
+    x0 = (W - card_w) // 2
+    y0 = 345 + (1.0 - ease) * -30.0
     x1, y1 = x0 + card_w, y0 + card_h
 
-    ab = int(225 * ease)
+    ab = int(228 * ease)
     af = int(255 * ease)
-    ag = int(80 * ease)
+    ag = int(75 * ease)
 
     ov_draw.rounded_rectangle([x0 - 6, y0 - 6, x1 + 6, y1 + 6], radius=20, fill=(accent[0], accent[1], accent[2], ag))
     ov_draw.rounded_rectangle([x0, y0, x1, y1], radius=16, fill=(10, 16, 30, ab), outline=(accent[0], accent[1], accent[2], af), width=4)
     ov_draw.rounded_rectangle([x0 + 14, y0 + 18, x0 + 26, y1 - 18], radius=5, fill=(accent[0], accent[1], accent[2], af))
 
-    ov_draw.text((x0 + 42, y0 + 15), scene.get("tag", "SPEC").upper(), font=FONT_TAG, fill=(accent[0], accent[1], accent[2], af))
-    ov_draw.text((x0 + 42, y0 + 50), title.upper(), font=FONT_TITLE, fill=(255, 255, 255, af))
-    ov_draw.text((x0 + 42, y0 + 106), scene.get("subtitle", ""), font=FONT_SUB, fill=(205, 220, 245, af))
+    ov_draw.text((x0 + 42, y0 + 14), scene.get("tag", "SPEC").upper(), font=FONT_TAG, fill=(accent[0], accent[1], accent[2], af))
+    ov_draw.text((x0 + 42, y0 + 48), title.upper(), font=FONT_TITLE, fill=(255, 255, 255, af))
+    ov_draw.text((x0 + 42, y0 + 102), scene.get("subtitle", ""), font=FONT_SUB, fill=(210, 225, 248, af))
+
+    # Final sahnesinde maskotun başının üstündeki boş gökyüzüne (y=520..585) temiz kapışma rozeti
+    badge_text = scene.get("badge", "")
+    if badge_text:
+        bx0, by0, bx1, by1 = 270, 522, 810, 588
+        pulse_w = 4 if int(t * 6) % 2 == 0 else 6
+        ov_draw.rounded_rectangle([bx0, by0, bx1, by1], radius=14, fill=(225, 29, 72, ab), outline=(255, 255, 255, af), width=pulse_w)
+        bbox = ov_draw.textbbox((0, 0), badge_text.upper(), font=FONT_BADGE)
+        tw = bbox[2] - bbox[0]
+        ov_draw.text(((W - tw) // 2, by0 + 12), badge_text.upper(), font=FONT_BADGE, fill=(255, 255, 255, af))
 
 
 def draw_scene_frame(t: float, scene: dict) -> bytes:
@@ -498,54 +508,59 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
 
-    for band_y in range(0, 560, 10):
-        alpha_g = int(125 * (1.0 - band_y / 560.0))
+    # Üst altyazı alanı için yumuşak okunabilirlik karartması
+    for band_y in range(0, 480, 10):
+        alpha_g = int(120 * (1.0 - band_y / 480.0))
         ov_draw.rectangle([0, band_y, W, band_y + 10], fill=(6, 10, 20, alpha_g))
 
     if stype == "chase":
-        draw_anime_speed_lines(ov_draw, t, intensity=1.0, tint=(255, 220, 175))
+        draw_anime_speed_lines(ov_draw, t, intensity=1.15, tint=(255, 225, 180))
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "engine":
-        pulse_a = int(32 + 24 * math.sin(t * 18.0))
-        ov_draw.ellipse([180, 1020, 880, 1520], fill=(56, 189, 248, pulse_a))
-        draw_anime_speed_lines(ov_draw, t, intensity=1.2, tint=(56, 189, 248))
+        draw_anime_speed_lines(ov_draw, t, intensity=1.25, tint=(56, 189, 248))
+        draw_spinning_rotary_hud(ov_draw, t, cx=865, cy=985)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "dyno":
-        flame_a = int(45 + 35 * math.sin(t * 42.0))
-        ov_draw.ellipse([20, 1340, 290, 1540], fill=(251, 146, 60, flame_a))
+        draw_live_dyno_effects(ov_draw, t, elapsed)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "impact":
-        stamp_text = scene.get("stamp", "RX-7 OR SUPRA?")
-        if stamp_text:
-            sx0, sy0, sx1, sy1 = 200, 725, 880, 865
-            ov_draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=18, fill=(225, 29, 72, 235), outline=(255, 255, 255, 255), width=7)
-            bbox = ov_draw.textbbox((0, 0), stamp_text.upper(), font=FONT_STAMP)
-            tw = bbox[2] - bbox[0]
-            ov_draw.text(((W - tw) // 2, 754), stamp_text.upper(), font=FONT_STAMP, fill=(255, 255, 255, 255))
+        # Gece yağmur çizgileri ve kutlama parıltısı
+        for r_idx in range(16):
+            rx = ((r_idx * 97 + int(t * 420)) % (W + 100)) - 50
+            ry = ((r_idx * 173 + int(t * 1450)) % H)
+            ov_draw.line([(rx, ry), (rx - 14, ry + 55)], fill=(180, 225, 255, 75), width=2)
         draw_hud_card(ov_draw, t, scene)
 
-    if elapsed < 0.14:
-        flash_alpha = int((1.0 - elapsed / 0.14) * 95)
+    if elapsed < 0.12:
+        flash_alpha = int((1.0 - elapsed / 0.12) * 90)
         ov_draw.rectangle([0, 0, W, H], fill=(255, 255, 255, flash_alpha))
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    zoom = 1.02 + min(0.085, elapsed * 0.022)
+    # Sahneye özel dinamik kamera hareketi
+    if stype == "engine":
+        zoom = 1.03 + min(0.11, elapsed * 0.032)
+        px, py = W * 0.60, H * 0.65
+    elif stype == "dyno":
+        zoom = 1.02 + min(0.08, elapsed * 0.025)
+        px, py = W * 0.56, H * 0.62
+    else:
+        zoom = 1.02 + min(0.09, elapsed * 0.024)
+        px, py = W * 0.50, H * 0.64
+
     inv_z = 1.0 / zoom
-    px, py = W * 0.5, H * 0.66
+    road_vib_x = math.sin(t * 28.0) * (3.5 if stype in ("chase", "engine", "dyno") else 1.0)
+    road_vib_y = math.cos(t * 36.0) * (3.0 if stype in ("chase", "engine", "dyno") else 1.0)
 
-    road_vib_x = math.sin(t * 26.0) * (3.5 if stype in ("chase", "engine", "dyno") else 1.0)
-    road_vib_y = math.cos(t * 34.0) * (3.0 if stype in ("chase", "engine", "dyno") else 1.0)
-
-    shake_dur = 0.35 if scene.get("shake") else 0.18
+    shake_dur = 0.30 if scene.get("shake") else 0.15
     sx, sy = road_vib_x, road_vib_y
     if elapsed < shake_dur:
-        amp = (18.0 if scene.get("shake") else 8.0) * (1.0 - elapsed / shake_dur)
-        sx += math.sin(t * 75.0) * amp
-        sy += math.cos(t * 62.0) * amp
+        amp = (16.0 if scene.get("shake") else 7.0) * (1.0 - elapsed / shake_dur)
+        sx += math.sin(t * 78.0) * amp
+        sy += math.cos(t * 64.0) * amp
 
     cx_off = px - (px + sx) * inv_z
     cy_off = py - (py + sy) * inv_z
@@ -557,7 +572,7 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
 
 
 def render_animated_video(audio_path: str, sfx_path: str, ass_path: str, total_duration: float, scenes: list):
-    final_dur = total_duration + 0.15
+    final_dur = total_duration + 0.12
     total_frames = int(final_dur * FPS)
     ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
 
@@ -612,7 +627,7 @@ async def main():
     word_events = await generate_tts_and_ass(
         data["narration"],
         data.get("voice", "en-US-ChristopherNeural"),
-        data.get("rate", "+10%"),
+        data.get("rate", "+12%"),
         audio_path,
         ass_path
     )
@@ -622,9 +637,9 @@ async def main():
     discover_all_scene_images(scenes)
 
     print("2/3 Dyno, turbo ve darbe ses efektleri sentezleniyor...")
-    generate_sfx_track(sfx_path, duration + 0.25, scenes)
+    generate_sfx_track(sfx_path, duration + 0.20, scenes)
 
-    print(f"3/3 2.5D Anime Toyota RX-7 FD3S render alınıyor ({duration:.2f} sn)...")
+    print(f"3/3 Mazda RX-7 FD3S render alınıyor ({duration:.2f} sn)...")
     render_animated_video(audio_path, sfx_path, ass_path, duration, scenes)
     print(f"Tamamlandı! Çıktı dosyası: {OUTPUT_FILE}")
 
