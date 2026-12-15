@@ -22,6 +22,10 @@ W, H = 1080, 1920
 FPS = 24
 SAMPLE_RATE = 44100
 RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 def ensure_hf_client():
@@ -171,7 +175,7 @@ Rules:
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "User-Agent": BROWSER_UA},
             method="POST"
         )
         with urllib.request.urlopen(req, timeout=45) as resp:
@@ -210,14 +214,10 @@ def natural_sort_key(text: str):
 
 
 def try_gemini_image(prompt: str, api_key: str, ref_b64: str | None = None) -> Image.Image | None:
-    if not api_key:
+    if not api_key or not api_key.startswith("AIza"):
         return None
 
-    gemini_models = [
-        "gemini-2.5-flash-image",
-        "gemini-2.0-flash-exp-image-generation",
-    ]
-    for model_name in gemini_models:
+    for model_name in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         parts = []
         if ref_b64:
@@ -242,10 +242,10 @@ def try_gemini_image(prompt: str, api_key: str, ref_b64: str | None = None) -> I
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "User-Agent": BROWSER_UA},
                 method="POST"
             )
-            with urllib.request.urlopen(req, timeout=75) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             for cand in body.get("candidates", []):
                 for part in cand.get("content", {}).get("parts", []):
@@ -256,31 +256,7 @@ def try_gemini_image(prompt: str, api_key: str, ref_b64: str | None = None) -> I
                         print(f"Google AI Studio ({model_name}) başarılı.")
                         return img
         except Exception as exc:
-            print(f"Gemini ({model_name}) denemesi atlandı: {exc}")
-
-    imagen_url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={api_key}"
-    imagen_payload = {
-        "instances": [{"prompt": prompt}],
-        "parameters": {"sampleCount": 1, "aspectRatio": "9:16"}
-    }
-    try:
-        req = urllib.request.Request(
-            imagen_url,
-            data=json.dumps(imagen_payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=75) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        preds = body.get("predictions", [])
-        if preds and preds[0].get("bytesBase64Encoded"):
-            img = Image.open(io.BytesIO(base64.b64decode(preds[0]["bytesBase64Encoded"])))
-            img.load()
-            print("Google Imagen 3 başarılı.")
-            return img
-    except Exception as exc:
-        print(f"Imagen 3 denemesi atlandı: {exc}")
-
+            print(f"Gemini ({model_name}) atlandı: {exc}")
     return None
 
 
@@ -288,14 +264,15 @@ def try_huggingface_image(prompt: str, hf_token: str) -> Image.Image | None:
     if not hf_token:
         return None
     InferenceClient = ensure_hf_client()
-    try:
-        client = InferenceClient(provider="hf-inference", token=hf_token)
-        raw_img = client.text_to_image(prompt, model="black-forest-labs/FLUX.1-schnell", width=768, height=1344)
-        if raw_img and raw_img.size[0] >= 256:
-            print("Hugging Face (FLUX.1-schnell) başarılı.")
-            return raw_img
-    except Exception as exc:
-        print(f"HF denemesi atlandı: {exc}")
+    for model_id in ("black-forest-labs/FLUX.1-schnell", "stabilityai/stable-diffusion-xl-base-1.0"):
+        try:
+            client = InferenceClient(token=hf_token)
+            raw_img = client.text_to_image(prompt, model=model_id, width=768, height=1344)
+            if raw_img and raw_img.size[0] >= 256:
+                print(f"Hugging Face ({model_id}) başarılı.")
+                return raw_img
+        except Exception as exc:
+            print(f"HF ({model_id}) atlandı: {exc}")
     return None
 
 
@@ -304,14 +281,16 @@ def try_aihorde_image(prompt: str, scene_idx: int) -> Image.Image | None:
     headers = {
         "apikey": "0000000000",
         "Content-Type": "application/json",
-        "Client-Agent": "GearheadSnapshots:1.0:github"
+        "Client-Agent": "GearheadSnapshots:1.0:github",
+        "User-Agent": BROWSER_UA,
+        "Accept": "application/json"
     }
     payload = {
         "prompt": prompt,
         "params": {
             "width": 576,
             "height": 1024,
-            "steps": 22,
+            "steps": 20,
             "cfg_scale": 7.0,
             "sampler_name": "k_euler_a",
             "seed": str(101 + scene_idx * 41)
@@ -334,8 +313,8 @@ def try_aihorde_image(prompt: str, scene_idx: int) -> Image.Image | None:
             return None
 
         print(f"AI Horde kuyruğuna alındı (Sahne {scene_idx + 1}, ID: {job_id})...")
-        for _ in range(35):
-            time.sleep(4)
+        for _ in range(40):
+            time.sleep(3)
             chk_req = urllib.request.Request(
                 f"https://aihorde.net/api/v2/generate/check/{job_id}",
                 headers=headers
@@ -353,7 +332,8 @@ def try_aihorde_image(prompt: str, scene_idx: int) -> Image.Image | None:
                 if gens and gens[0].get("img"):
                     img_ref = gens[0]["img"]
                     if img_ref.startswith("http"):
-                        with urllib.request.urlopen(img_ref, timeout=45) as iresp:
+                        ireq = urllib.request.Request(img_ref, headers={"User-Agent": BROWSER_UA})
+                        with urllib.request.urlopen(ireq, timeout=45) as iresp:
                             img = Image.open(io.BytesIO(iresp.read()))
                     else:
                         img = Image.open(io.BytesIO(base64.b64decode(img_ref)))
@@ -366,22 +346,109 @@ def try_aihorde_image(prompt: str, scene_idx: int) -> Image.Image | None:
     return None
 
 
-def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str, ref_b64: str | None) -> tuple[Image.Image, str | None]:
-    if not prompt:
-        raise RuntimeError(f"Sahne {scene_idx + 1} için 'prompt' alanı eksik!")
+def try_pollinations_image(prompt: str, scene_idx: int) -> Image.Image | None:
+    encoded = urllib.parse.quote(prompt[:420], safe="")
+    url = (
+        f"https://image.pollinations.ai/prompt/{encoded}"
+        f"?width=768&height=1344&nologo=true&seed={202 + scene_idx * 37}"
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            img = Image.open(io.BytesIO(resp.read()))
+            img.load()
+        if img.size[0] >= 256:
+            print(f"Pollinations Sahne {scene_idx + 1} başarılı.")
+            return img
+    except Exception as exc:
+        print(f"Pollinations uyarısı: {exc}")
+    return None
 
+
+def render_procedural_anime_fallback(scene: dict, scene_idx: int) -> Image.Image:
+    """Tüm dış servisler meşgul olursa kırmızı X yerine 2.5D anime + maskot sahnesi çizer."""
+    img = Image.new("RGBA", (W, H), (10, 14, 28, 255))
+    draw = ImageDraw.Draw(img)
+
+    palettes = [
+        ((18, 12, 38), (110, 32, 72), (244, 63, 94)),
+        ((8, 20, 42), (16, 78, 118), (56, 189, 248)),
+        ((24, 14, 22), (138, 48, 24), (251, 146, 60)),
+        ((10, 24, 34), (20, 105, 88), (52, 211, 153)),
+    ]
+    top_c, hor_c, glow_c = palettes[scene_idx % len(palettes)]
+
+    # Gökyüzü gradyanı
+    for y in range(0, 1120, 4):
+        p = y / 1120.0
+        r = int(top_c[0] + (hor_c[0] - top_c[0]) * p)
+        g = int(top_c[1] + (hor_c[1] - top_c[1]) * p)
+        b = int(top_c[2] + (hor_c[2] - top_c[2]) * p)
+        draw.rectangle([0, y, W, y + 4], fill=(r, g, b, 255))
+
+    # Ufuk çizgisi & asfalt
+    draw.rectangle([0, 1120, W, H], fill=(16, 20, 32, 255))
+    draw.line([(0, 1120), (W, 1120)], fill=(glow_c[0], glow_c[1], glow_c[2], 255), width=6)
+
+    # Perspektif yol çizgileri
+    for offset in (-520, -260, 0, 260, 520):
+        draw.line([(W // 2 + offset // 5, 1120), (W // 2 + offset, H)], fill=(glow_c[0], glow_c[1], glow_c[2], 95), width=3)
+
+    # 2.5D Spor Araba Silüeti
+    cx, cy = 470, 1340
+    draw.ellipse([cx - 310, cy + 55, cx + 310, cy + 125], fill=(0, 0, 0, 190))
+    body_pts = [
+        (cx - 280, cy + 65), (cx - 295, cy + 10), (cx - 180, cy - 25),
+        (cx - 75, cy - 95), (cx + 95, cy - 95), (cx + 215, cy - 20),
+        (cx + 295, cy + 5), (cx + 285, cy + 65)
+    ]
+    draw.polygon(body_pts, fill=(26, 32, 52, 255), outline=(glow_c[0], glow_c[1], glow_c[2], 255))
+    # Arka kanat
+    draw.polygon([(cx - 290, cy - 15), (cx - 315, cy - 68), (cx - 245, cy - 68), (cx - 255, cy - 15)], fill=glow_c + (255,))
+    # Jantlar
+    for wx in (cx - 175, cx + 175):
+        draw.ellipse([wx - 58, cy + 12, wx + 58, cy + 128], fill=(12, 16, 26, 255), outline=(230, 240, 255, 255), width=6)
+        draw.ellipse([wx - 24, cy + 46, wx + 24, cy + 94], fill=glow_c + (255,))
+    # Far / egzoz alevi
+    draw.ellipse([cx + 230, cy - 8, cx + 285, cy + 20], fill=(255, 245, 180, 255))
+    if scene.get("type") == "dyno":
+        draw.polygon([(cx - 295, cy + 35), (cx - 430, cy + 10), (cx - 410, cy + 55)], fill=(255, 140, 30, 235))
+
+    # Kırmızı Atkılı Beyaz Çöp Adam Maskot (Gearhead Snapshots imzası)
+    mx, my = 845, 1290
+    # Kafa & gövde
+    draw.ellipse([mx - 28, my - 115, mx + 28, my - 59], fill=(255, 255, 255, 255), outline=(15, 20, 35, 255), width=4)
+    draw.line([(mx, my - 59), (mx, my + 28)], fill=(255, 255, 255, 255), width=10)
+    # Kollar & bacaklar
+    draw.line([(mx, my - 35), (mx - 48, my - 72)], fill=(255, 255, 255, 255), width=9)
+    draw.line([(mx, my - 35), (mx + 42, my + 5)], fill=(255, 255, 255, 255), width=9)
+    draw.line([(mx, my + 28), (mx - 32, my + 102)], fill=(255, 255, 255, 255), width=10)
+    draw.line([(mx, my + 28), (mx + 32, my + 102)], fill=(255, 255, 255, 255), width=10)
+    # Kırmızı ayakkabılar
+    draw.rounded_rectangle([mx - 52, my + 94, mx - 16, my + 114], radius=6, fill=(239, 68, 68, 255))
+    draw.rounded_rectangle([mx + 16, my + 94, mx + 52, my + 114], radius=6, fill=(239, 68, 68, 255))
+    # Dalgalanan kırmızı atkı
+    draw.rounded_rectangle([mx - 24, my - 62, mx + 24, my - 44], radius=6, fill=(239, 68, 68, 255))
+    draw.polygon([(mx + 18, my - 56), (mx + 95, my - 78), (mx + 88, my - 48), (mx + 18, my - 44)], fill=(239, 68, 68, 255))
+
+    return img
+
+
+def generate_ai_scene_image(prompt: str, scene: dict, scene_idx: int, temp_dir: str, ref_b64: str | None) -> tuple[Image.Image, str | None]:
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     hf_token = os.environ.get("HF_TOKEN", "").strip()
-    print(f"Sahne {scene_idx + 1} AI ile çiziliyor...")
+    print(f"Sahne {scene_idx + 1} çiziliyor...")
 
     raw_img = try_gemini_image(prompt, gemini_key, ref_b64)
     if raw_img is None:
         raw_img = try_huggingface_image(prompt, hf_token)
     if raw_img is None:
         raw_img = try_aihorde_image(prompt, scene_idx)
-
     if raw_img is None:
-        raise RuntimeError(f"Sahne {scene_idx + 1} hiçbir AI görsel servisinden indirilemedi.")
+        raw_img = try_pollinations_image(prompt, scene_idx)
+    if raw_img is None:
+        print(f"Sahne {scene_idx + 1} için dahili 2.5D anime sahnesi oluşturuldu.")
+        raw_img = render_procedural_anime_fallback(scene, scene_idx)
 
     save_path = os.path.join(temp_dir, f"ai_scene_{scene_idx + 1}.png")
     raw_img.save(save_path)
@@ -429,7 +496,7 @@ def prepare_scene_images(scenes: list, temp_dir: str):
             print(f"Sahne {idx + 1} manuel görselden yüklendi -> {chosen_path}")
             sc["_bg_img"] = load_and_fit_image(chosen_path)
         else:
-            img, ref_b64 = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir, ref_b64)
+            img, ref_b64 = generate_ai_scene_image(sc.get("prompt", ""), sc, idx, temp_dir, ref_b64)
             sc["_bg_img"] = img
 
 
