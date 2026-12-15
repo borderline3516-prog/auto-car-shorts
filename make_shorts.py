@@ -65,25 +65,141 @@ def load_and_fit_image(path: str) -> Image.Image:
     return img.crop((left, top, left + W, top + H))
 
 
-def discover_all_scene_images(scenes: list):
-    valid_exts = (".jpg", ".jpeg", ".png", ".webp")
-    for idx, sc in enumerate(scenes):
-        found_path = None
-        for folder in ("assets", "."):
-            for ext in valid_exts:
-                cand = os.path.join(folder, f"scene_{idx + 1}{ext}")
-                if os.path.exists(cand):
-                    found_path = cand
-                    break
-            if found_path:
-                break
+def score_image_for_scene(img: Image.Image) -> dict:
+    """Dosya adı ne olursa olsun görselin renk imzasından hangi sahneye ait olduğunu bulur."""
+    small = img.convert("RGB").resize((108, 192))
+    px = small.load()
 
-        if found_path:
-            print(f"Sahne {idx + 1} yüklendi -> {found_path}")
-            sc["_bg_img"] = load_and_fit_image(found_path)
-        else:
-            print(f"UYARI: Sahne {idx + 1} görseli bulunamadı!")
+    # 1. Gün batımı otoyol skoru (y: 55..102 arası sıcak turuncu/kızıl gökyüzü)
+    sunset_diff = 0.0
+    cnt_sky = 0
+    for y in range(55, 102):
+        for x in range(10, 98):
+            r, g, b = px[x, y]
+            sunset_diff += (r - b)
+            cnt_sky += 1
+    sunset_score = sunset_diff / max(1, cnt_sky)
+
+    # 2. X-Ray Rotary motor skoru (kaput bölgesinde x: 35..95, y: 110..150 parlak mavi/camgöbeği)
+    cyan_hood = 0
+    for y in range(110, 150):
+        for x in range(35, 95):
+            r, g, b = px[x, y]
+            if b - r > 30 and b > 110:
+                cyan_hood += 1
+    xray_score = float(cyan_hood)
+
+    # 3. Dyno devir saati skoru (sağ duvarda x: 68..100, y: 74..114 kırmızı halka)
+    red_gauge = 0
+    for y in range(74, 114):
+        for x in range(68, 100):
+            r, g, b = px[x, y]
+            if r > 160 and g < 75 and b < 75:
+                red_gauge += 1
+    dyno_score = float(red_gauge) * 3.0
+
+    # 4. Gece final skoru (üst gökyüzü koyu lacivert ve mavi ağırlıklı)
+    night_blue = 0.0
+    cnt_top = 0
+    for y in range(12, 62):
+        for x in range(12, 96):
+            r, g, b = px[x, y]
+            luma = (r + g + b) / 3.0
+            night_blue += (b - r) + max(0.0, 65.0 - luma)
+            cnt_top += 1
+    impact_score = (night_blue / max(1, cnt_top)) - (cyan_hood * 0.5) - (red_gauge * 0.5)
+
+    return {
+        "chase": sunset_score,
+        "engine": xray_score,
+        "dyno": dyno_score,
+        "impact": impact_score,
+    }
+
+
+def discover_all_scene_images(scenes: list):
+    """assets/ klasöründeki tüm görselleri bulur ve içeriklerine göre doğru sahnelere eşleştirir."""
+    valid_exts = (".jpg", ".jpeg", ".png", ".webp")
+    pool = []
+
+    search_folders = ["assets"] if os.path.isdir("assets") else ["."]
+    for folder in search_folders:
+        for fname in sorted(os.listdir(folder)):
+            if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
+                full_p = os.path.join(folder, fname)
+                img = load_and_fit_image(full_p)
+                scores = score_image_for_scene(img)
+                pool.append({"path": full_p, "img": img, "scores": scores, "used": False})
+
+    if not pool and search_folders == ["assets"]:
+        for fname in sorted(os.listdir(".")):
+            if fname.lower().endswith(valid_exts) and not fname.startswith("final_"):
+                img = load_and_fit_image(fname)
+                scores = score_image_for_scene(img)
+                pool.append({"path": fname, "img": img, "scores": scores, "used": False})
+
+    print(f"Depoda {len(pool)} adet sahne görseli bulundu: {[p['path'] for p in pool]}")
+    if not pool:
+        for sc in scenes:
             sc["_bg_img"] = None
+        return
+
+    # En ayırt edici sahnelerden başlayarak (dyno -> engine -> chase -> impact) hatasız eşleştir
+    priority_types = ["dyno", "engine", "chase", "impact"]
+    assigned = {}
+
+    for stype in priority_types:
+        best_item = None
+        best_val = -1e9
+        for item in pool:
+            if item["used"]:
+                continue
+            val = item["scores"].get(stype, 0.0)
+            if val > best_val:
+                best_val = val
+                best_item = item
+        if best_item is not None:
+            best_item["used"] = True
+            assigned[stype] = best_item
+
+    for idx, sc in enumerate(scenes):
+        stype = sc.get("type", "chase")
+        chosen = assigned.get(stype)
+        if chosen is None:
+            for item in pool:
+                if not item["used"]:
+                    item["used"] = True
+                    chosen = item
+                    break
+        if chosen is not None:
+            print(f"Sahne {idx + 1} ({stype}) eşleşti -> {chosen['path']}")
+            sc["_bg_img"] = chosen["img"]
+        else:
+            sc["_bg_img"] = None
+
+
+def normalize_word_events(word_events: list) -> list:
+    """'RX' + 'seven' ikilisini altyazıda tek parça 'RX-7' olarak birleştirir."""
+    merged = []
+    i = 0
+    while i < len(word_events):
+        cur = dict(word_events[i])
+        w_low = cur["word"].strip().lower()
+        if w_low == "rx" and i + 1 < len(word_events):
+            nxt = word_events[i + 1]
+            nxt_clean = nxt["word"].strip()
+            if nxt_clean.lower().startswith("seven"):
+                suffix = nxt_clean[5:]
+                cur["word"] = "RX-7" + suffix
+                cur["end"] = nxt["end"]
+                merged.append(cur)
+                i += 2
+                continue
+        if w_low.startswith("r-p-m"):
+            cur["word"] = "RPM" + cur["word"].strip()[5:]
+        merged.append(cur)
+        i += 1
+    return merged
 
 
 def build_clean_subtitle_groups(word_events: list, max_chars: int = 18) -> list:
@@ -162,6 +278,8 @@ async def generate_tts_and_ass(text: str, voice: str, rate: str, audio_path: str
         for idx, w in enumerate(words):
             word_events.append({"word": w, "start": idx * step, "end": (idx + 1) * step})
 
+    word_events = normalize_word_events(word_events)
+
     ass_header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -186,11 +304,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         else:
             group_end = raw_group_end
 
-        clean_words = []
-        for w in group:
-            tok = re.sub(r"[{}]", "", w["word"].strip().upper())
-            tok = tok.replace("R-P-M", "RPM").replace("RX SEVEN", "RX-7")
-            clean_words.append(tok)
+        clean_words = [re.sub(r"[{}]", "", w["word"].strip().upper()) for w in group]
 
         for w_idx, w_ev in enumerate(group):
             seg_start = group_start if w_idx == 0 else w_ev["start"]
@@ -217,7 +331,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def resolve_scene_timings(scenes: list, word_events: list, total_duration: float) -> list:
     if not scenes:
-        return [{"type": "chase", "start": 0.0, "end": total_duration + 0.3}]
+        return [{"type": "chase", "start": 0.0, "end": total_duration + 0.25}]
 
     resolved = [dict(sc) for sc in scenes]
     resolved[0]["start"] = float(resolved[0].get("start", 0.0))
@@ -225,6 +339,7 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
     for i in range(1, len(resolved)):
         sc = resolved[i]
         trig = sc.get("trigger_word", "").strip().lower()
+        lead_in = float(sc.get("lead_in", 0.14))
         min_start = resolved[i - 1]["start"] + 1.4
         matched_time = None
 
@@ -234,7 +349,7 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
                     continue
                 clean_w = re.sub(r"[^a-z0-9\-]", "", ev["word"].lower())
                 if trig in clean_w or clean_w == trig:
-                    matched_time = max(min_start, ev["start"] - 0.12)
+                    matched_time = max(min_start, ev["start"] - lead_in)
                     break
 
         if matched_time is not None:
@@ -244,7 +359,7 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
 
     for i in range(len(resolved) - 1):
         resolved[i]["end"] = resolved[i + 1]["start"]
-    resolved[-1]["end"] = total_duration + 0.3
+    resolved[-1]["end"] = total_duration + 0.25
 
     return resolved
 
@@ -360,22 +475,22 @@ def get_active_scene(t: float, scenes: list) -> dict:
 
 
 def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: float = 1.0, tint: tuple = (210, 240, 255)):
+    # Maskotun yüzüne gelmemesi için yalnızca üst ve alt asfalt kenarlarında hız çizgileri
     bands = [
-        (230, 340),
-        (580, 920),
-        (1640, 1880),
+        (230, 325),
+        (1690, 1890),
     ]
     streak_idx = 0
     for y_min, y_max in bands:
         span = y_max - y_min
-        for k in range(6):
+        for k in range(7):
             streak_idx += 1
-            speed = 2300.0 + (streak_idx % 4) * 480.0
+            speed = 2350.0 + (streak_idx % 4) * 480.0
             cycle_w = W + 640.0
             x_head = W + 250.0 - ((t * speed + streak_idx * 317.0) % cycle_w)
             length = 210.0 + (streak_idx % 5) * 75.0
             y_pos = y_min + ((streak_idx * 73) % max(1, span))
-            alpha = int(min(185, (68 + (streak_idx % 4) * 30) * intensity))
+            alpha = int(min(180, (68 + (streak_idx % 4) * 28) * intensity))
             thick = 2 + (streak_idx % 3)
             ov_draw.line(
                 [(x_head, y_pos), (x_head + length, y_pos - 6)],
@@ -385,24 +500,22 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
 
 
 def draw_spinning_rotary_hud(ov_draw: ImageDraw.ImageDraw, t: float, cx: float, cy: float):
-    """2. sahnede motorun üstünde dönen üçgen Wankel rotor animasyonu."""
-    r_outer = 104
-    ov_draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(8, 16, 32, 215), outline=(56, 189, 248, 255), width=5)
-    ov_draw.ellipse([cx - r_outer - 10, cy - r_outer - 10, cx + r_outer + 10, cy + r_outer + 10], outline=(56, 189, 248, 95), width=3)
+    """2. sahnede sağ tarafta yüksek devirle dönen üçgen Wankel rotor hologramı."""
+    r_outer = 88
+    ov_draw.ellipse([cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer], fill=(8, 16, 32, 210), outline=(56, 189, 248, 255), width=4)
+    ov_draw.ellipse([cx - r_outer - 9, cy - r_outer - 9, cx + r_outer + 9, cy + r_outer + 9], outline=(56, 189, 248, 95), width=3)
 
-    # Epitrokoid (rotor yuvası) çerçevesi
     housing_pts = []
     for step in range(48):
         ang = (step / 48.0) * 2.0 * math.pi
-        rx = cx + math.cos(ang) * 76.0 + math.cos(3.0 * ang) * 8.0
-        ry = cy + math.sin(ang) * 66.0 + math.sin(3.0 * ang) * 8.0
+        rx = cx + math.cos(ang) * 64.0 + math.cos(3.0 * ang) * 7.0
+        ry = cy + math.sin(ang) * 56.0 + math.sin(3.0 * ang) * 7.0
         housing_pts.append((rx, ry))
     ov_draw.polygon(housing_pts, outline=(125, 211, 252, 180), width=3)
 
-    # Yüksek devirle dönen Reuleaux üçgen rotor
-    spin_ang = t * 9.5
-    ecc_x = math.cos(spin_ang * 3.0) * 9.0
-    ecc_y = math.sin(spin_ang * 3.0) * 9.0
+    spin_ang = t * 10.5
+    ecc_x = math.cos(spin_ang * 3.0) * 7.5
+    ecc_y = math.sin(spin_ang * 3.0) * 7.5
     rotor_pts = []
     for corner in range(3):
         a0 = spin_ang + corner * (2.0 * math.pi / 3.0)
@@ -411,38 +524,35 @@ def draw_spinning_rotary_hud(ov_draw: ImageDraw.ImageDraw, t: float, cx: float, 
             frac = sub / 8.0
             a = a0 + (a1 - a0) * frac
             bulge = 1.0 + 0.16 * math.sin(frac * math.pi)
-            rad = 64.0 * bulge if sub > 0 else 68.0
+            rad = 54.0 * bulge if sub > 0 else 58.0
             rotor_pts.append((cx + ecc_x + math.cos(a) * rad, cy + ecc_y + math.sin(a) * rad))
 
-    ov_draw.polygon(rotor_pts, fill=(14, 116, 144, 190), outline=(186, 230, 253, 255), width=4)
-    ov_draw.ellipse([cx + ecc_x - 16, cy + ecc_y - 16, cx + ecc_x + 16, cy + ecc_y + 16], fill=(244, 63, 94, 240), outline=(255, 255, 255, 255), width=3)
+    ov_draw.polygon(rotor_pts, fill=(14, 116, 144, 195), outline=(186, 230, 253, 255), width=4)
+    ov_draw.ellipse([cx + ecc_x - 13, cy + ecc_y - 13, cx + ecc_x + 13, cy + ecc_y + 13], fill=(244, 63, 94, 245), outline=(255, 255, 255, 255), width=3)
 
 
 def draw_live_dyno_effects(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
-    """3. sahnede sağdaki devir saatini canlandırır ve sağ egzozlardan kıvılcım fırlatır."""
+    """3. sahnede sağ duvardaki kırmızı devir göstergesinde canlı ibre + egzoz kıvılcımları."""
     gx, gy = 842, 888
     prog = min(1.0, elapsed / 1.35)
     rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 160)
 
-    # Sağ duvardaki kırmızı devir göstergesinin üstünde canlı dönen ibre ve redline parlaması
     pulse = int(110 + 95 * math.sin(t * 32.0))
     ov_draw.arc([gx - 134, gy - 134, gx + 134, gy + 134], start=135, end=45, fill=(244, 63, 94, pulse), width=10)
 
     needle_deg = 145.0 + 245.0 * prog + math.sin(t * 50.0) * 4.5
     rad = math.radians(needle_deg)
-    nx = gx + math.cos(rad) * 116.0
-    ny = gy + math.sin(rad) * 116.0
+    nx = gx + math.cos(rad) * 114.0
+    ny = gy + math.sin(rad) * 114.0
     ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 245), width=7)
     ov_draw.ellipse([gx - 14, gy - 14, gx + 14, gy + 14], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
 
-    # Göstergenin hemen altında canlı RPM kutusu
     ov_draw.rounded_rectangle([gx - 95, gy + 146, gx + 95, gy + 190], radius=10, fill=(10, 16, 30, 230), outline=(244, 63, 94, 255), width=3)
     rpm_text = f"{rpm_val} RPM"
     bbox = ov_draw.textbbox((0, 0), rpm_text, font=FONT_RPM)
     tw = bbox[2] - bbox[0]
     ov_draw.text((gx - tw // 2, gy + 152), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
 
-    # Sağdaki çift egzozdan (x=660..980, y=1500..1650) fırlayan canlı kıvılcımlar
     for p_idx in range(18):
         cycle = (t * 2.8 + p_idx * 0.19) % 1.0
         origin_x = 665.0 if p_idx % 2 == 0 else 920.0
@@ -484,7 +594,6 @@ def draw_hud_card(ov_draw: ImageDraw.ImageDraw, t: float, scene: dict):
     ov_draw.text((x0 + 42, y0 + 48), title.upper(), font=FONT_TITLE, fill=(255, 255, 255, af))
     ov_draw.text((x0 + 42, y0 + 102), scene.get("subtitle", ""), font=FONT_SUB, fill=(210, 225, 248, af))
 
-    # Final sahnesinde maskotun başının üstündeki boş gökyüzüne (y=520..585) temiz kapışma rozeti
     badge_text = scene.get("badge", "")
     if badge_text:
         bx0, by0, bx1, by1 = 270, 522, 810, 588
@@ -508,7 +617,6 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ov_draw = ImageDraw.Draw(overlay)
 
-    # Üst altyazı alanı için yumuşak okunabilirlik karartması
     for band_y in range(0, 480, 10):
         alpha_g = int(120 * (1.0 - band_y / 480.0))
         ov_draw.rectangle([0, band_y, W, band_y + 10], fill=(6, 10, 20, alpha_g))
@@ -518,8 +626,8 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "engine":
-        draw_anime_speed_lines(ov_draw, t, intensity=1.25, tint=(56, 189, 248))
-        draw_spinning_rotary_hud(ov_draw, t, cx=865, cy=985)
+        draw_anime_speed_lines(ov_draw, t, intensity=1.20, tint=(56, 189, 248))
+        draw_spinning_rotary_hud(ov_draw, t, cx=875, cy=935)
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "dyno":
@@ -527,7 +635,6 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
         draw_hud_card(ov_draw, t, scene)
 
     elif stype == "impact":
-        # Gece yağmur çizgileri ve kutlama parıltısı
         for r_idx in range(16):
             rx = ((r_idx * 97 + int(t * 420)) % (W + 100)) - 50
             ry = ((r_idx * 173 + int(t * 1450)) % H)
@@ -540,7 +647,6 @@ def draw_scene_frame(t: float, scene: dict) -> bytes:
 
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-    # Sahneye özel dinamik kamera hareketi
     if stype == "engine":
         zoom = 1.03 + min(0.11, elapsed * 0.032)
         px, py = W * 0.60, H * 0.65
