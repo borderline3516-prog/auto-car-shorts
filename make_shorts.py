@@ -70,7 +70,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
     small = img.convert("RGB").resize((108, 192))
     px = small.load()
 
-    # 1. Gün batımı otoyol skoru (y: 55..102 arası sıcak turuncu/kızıl gökyüzü)
     sunset_diff = 0.0
     cnt_sky = 0
     for y in range(55, 102):
@@ -80,7 +79,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
             cnt_sky += 1
     sunset_score = sunset_diff / max(1, cnt_sky)
 
-    # 2. X-Ray Rotary motor skoru (kaput bölgesinde x: 35..95, y: 110..150 parlak mavi/camgöbeği)
     cyan_hood = 0
     for y in range(110, 150):
         for x in range(35, 95):
@@ -89,7 +87,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
                 cyan_hood += 1
     xray_score = float(cyan_hood)
 
-    # 3. Dyno devir saati skoru (sağ duvarda x: 68..100, y: 74..114 kırmızı halka)
     red_gauge = 0
     for y in range(74, 114):
         for x in range(68, 100):
@@ -98,7 +95,6 @@ def score_image_for_scene(img: Image.Image) -> dict:
                 red_gauge += 1
     dyno_score = float(red_gauge) * 3.0
 
-    # 4. Gece final skoru (üst gökyüzü koyu lacivert ve mavi ağırlıklı)
     night_blue = 0.0
     cnt_top = 0
     for y in range(12, 62):
@@ -144,7 +140,6 @@ def discover_all_scene_images(scenes: list):
             sc["_bg_img"] = None
         return
 
-    # En ayırt edici sahnelerden başlayarak (dyno -> engine -> chase -> impact) hatasız eşleştir
     priority_types = ["dyno", "engine", "chase", "impact"]
     assigned = {}
 
@@ -475,7 +470,6 @@ def get_active_scene(t: float, scenes: list) -> dict:
 
 
 def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: float = 1.0, tint: tuple = (210, 240, 255)):
-    # Maskotun yüzüne gelmemesi için yalnızca üst ve alt asfalt kenarlarında hız çizgileri
     bands = [
         (230, 325),
         (1690, 1890),
@@ -490,7 +484,7 @@ def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: fl
             x_head = W + 250.0 - ((t * speed + streak_idx * 317.0) % cycle_w)
             length = 210.0 + (streak_idx % 5) * 75.0
             y_pos = y_min + ((streak_idx * 73) % max(1, span))
-            alpha = int(min(180, (68 + (streak_idx % 4) * 28) * intensity))
+            alpha = int(min(185, (68 + (streak_idx % 4) * 28) * intensity))
             thick = 2 + (streak_idx % 3)
             ov_draw.line(
                 [(x_head, y_pos), (x_head + length, y_pos - 6)],
@@ -532,26 +526,27 @@ def draw_spinning_rotary_hud(ov_draw: ImageDraw.ImageDraw, t: float, cx: float, 
 
 
 def draw_live_dyno_effects(ov_draw: ImageDraw.ImageDraw, t: float, elapsed: float):
-    """3. sahnede sağ duvardaki kırmızı devir göstergesinde canlı ibre + egzoz kıvılcımları."""
-    gx, gy = 842, 888
+    """3. sahnede sağ duvardaki kırmızı devir göstergesini tam merkezden canlandırır."""
+    gx, gy = 892, 928
     prog = min(1.0, elapsed / 1.35)
     rpm_val = int(3200 + (9250 - 3200) * (prog ** 0.72) + math.sin(t * 45.0) * 160)
 
-    pulse = int(110 + 95 * math.sin(t * 32.0))
+    ov_draw.ellipse([gx - 106, gy - 106, gx + 106, gy + 106], fill=(22, 12, 16, 195))
+    pulse = int(115 + 95 * math.sin(t * 32.0))
     ov_draw.arc([gx - 134, gy - 134, gx + 134, gy + 134], start=135, end=45, fill=(244, 63, 94, pulse), width=10)
 
     needle_deg = 145.0 + 245.0 * prog + math.sin(t * 50.0) * 4.5
     rad = math.radians(needle_deg)
-    nx = gx + math.cos(rad) * 114.0
-    ny = gy + math.sin(rad) * 114.0
-    ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 245), width=7)
+    nx = gx + math.cos(rad) * 112.0
+    ny = gy + math.sin(rad) * 112.0
+    ov_draw.line([(gx, gy), (nx, ny)], fill=(255, 255, 255, 250), width=7)
     ov_draw.ellipse([gx - 14, gy - 14, gx + 14, gy + 14], fill=(244, 63, 94, 255), outline=(255, 255, 255, 255), width=3)
 
-    ov_draw.rounded_rectangle([gx - 95, gy + 146, gx + 95, gy + 190], radius=10, fill=(10, 16, 30, 230), outline=(244, 63, 94, 255), width=3)
+    ov_draw.rounded_rectangle([gx - 105, gy + 138, gx + 85, gy + 182], radius=10, fill=(10, 16, 30, 235), outline=(244, 63, 94, 255), width=3)
     rpm_text = f"{rpm_val} RPM"
     bbox = ov_draw.textbbox((0, 0), rpm_text, font=FONT_RPM)
     tw = bbox[2] - bbox[0]
-    ov_draw.text((gx - tw // 2, gy + 152), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
+    ov_draw.text((gx - 10 - tw // 2, gy + 144), rpm_text, font=FONT_RPM, fill=(255, 230, 120, 255))
 
     for p_idx in range(18):
         cycle = (t * 2.8 + p_idx * 0.19) % 1.0
