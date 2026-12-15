@@ -2,6 +2,22 @@ name: Generate Car YouTube Shorts
 
 on:
   workflow_dispatch:
+    inputs:
+      car_name:
+        description: 'Araba Adı (Örn: Dodge Viper RT/10)'
+        required: true
+        default: 'Dodge Viper RT/10'
+        type: string
+      rival_car:
+        description: 'Finalde Kapışacağı Rakip (Örn: Toyota Supra MK4)'
+        required: true
+        default: 'Toyota Supra MK4'
+        type: string
+      custom_narration:
+        description: 'Özel İngilizce Metin (Boş bırakırsan AI otomatik yazar)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   build-video:
@@ -28,7 +44,11 @@ jobs:
 
       - name: Generate Shorts Video
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CAR_NAME: ${{ inputs.car_name }}
+          RIVAL_CAR: ${{ inputs.rival_car }}
+          CUSTOM_NARRATION: ${{ inputs.custom_narration }}
         run: python make_shorts.py
 
       - name: Upload Final Video

@@ -1,5 +1,6 @@
 import array
 import asyncio
+import base64
 import inspect
 import io
 import json
@@ -69,6 +70,126 @@ def get_audio_duration(audio_path: str) -> float:
     return float(subprocess.check_output(cmd).decode().strip())
 
 
+def build_fallback_script(car_name: str, rival_car: str, custom_narration: str) -> dict:
+    narration = custom_narration.strip() or (
+        f"They called the {car_name} too wild for the street. "
+        f"Under the hood sat a brutal race-bred engine with zero electronic help. "
+        f"One slip at full throttle sent the rear tires straight into smoke. "
+        f"{car_name} or {rival_car}—which legend wins?"
+    )
+    return {
+        "voice": "en-US-ChristopherNeural",
+        "rate": "+12%",
+        "narration": narration,
+        "scenes": [
+            {
+                "start": 0.0,
+                "type": "chase",
+                "sfx": "whoosh",
+                "shake": False,
+                "tag": "STREET ICON",
+                "title": car_name.upper()[:20],
+                "subtitle": "Built Without Limits",
+                "accent": [244, 63, 94],
+                "prompt": f"2.5D anime automotive illustration in Initial D style, {car_name} drifting aggressively on a sunset highway, small cute white 2D stick-figure mascot wearing a flowing red scarf standing near the rear spoiler pointing forward, clean open sunset sky at top 40 percent for subtitles, no text"
+            },
+            {
+                "trigger_word": "hood",
+                "type": "engine",
+                "sfx": "slam",
+                "shake": True,
+                "tag": "PURE ENGINEERING",
+                "title": "RACE-BRED HEART",
+                "subtitle": "Raw Mechanical Grip",
+                "accent": [56, 189, 248],
+                "prompt": f"2.5D anime automotive technical illustration at dusk, {car_name} with glowing electric-blue X-ray cutaway hood revealing a detailed high-performance engine inside, small cute white 2D stick-figure mascot with red scarf standing beside the front fender pointing at the engine, clean dark sky at top 40 percent, no text"
+            },
+            {
+                "trigger_word": "throttle",
+                "type": "dyno",
+                "sfx": "dyno",
+                "shake": True,
+                "gauge_max": 8500,
+                "gauge_unit": "RPM",
+                "tag": "FULL SEND",
+                "title": "DYNO SCREAM",
+                "subtitle": "Flame-Spitting Exhaust",
+                "accent": [251, 146, 60],
+                "prompt": f"2.5D anime automotive illustration inside a dark tuning dyno garage at night, rear three-quarter view of {car_name} strapped on dyno rollers shooting orange and blue flames from exhaust pipes, small cute white 2D stick-figure mascot with red scarf cheering beside the car, clean dark upper wall at top 45 percent, no text, no gauges"
+            },
+            {
+                "trigger_word": "wins",
+                "lead_in": 0.45,
+                "type": "impact",
+                "sfx": "slam",
+                "shake": True,
+                "stamp": "LEGEND!",
+                "tag": "HEAD TO HEAD",
+                "title": "WHICH ONE WINS?",
+                "subtitle": "Drop Your Vote in Comments!",
+                "accent": [52, 211, 153],
+                "prompt": f"2.5D anime automotive illustration, dramatic low-angle night shot of {car_name} launching on wet asphalt surrounded by red and blue anime energy streaks, small cute white 2D stick-figure mascot with red scarf raising both fists in victory beside the car, clean dark night sky at top 45 percent, no text"
+            }
+        ]
+    }
+
+
+def generate_auto_script(car_name: str, rival_car: str, custom_narration: str, api_key: str) -> dict:
+    if not api_key:
+        return build_fallback_script(car_name, rival_car, custom_narration)
+
+    instruction = f"""
+Create a tight 17-to-19 second viral YouTube Shorts script for the automotive channel "Gearhead Snapshots".
+Car: {car_name}
+Rival Car: {rival_car}
+{"Use this exact narration text: " + custom_narration if custom_narration.strip() else "Write a punchy 4-sentence English hook narration (42 to 50 words total) about why this car was banned, feared, or legendary, ending with '" + car_name + " or " + rival_car + "—which legend wins?'"}
+
+Rules:
+- In narration, spell abbreviations phonetically with hyphens so TTS reads them smoothly: "V-ten", "V-eight", "R-P-M", "A-B-S", "G-T-R", "R-thirty-four", "RX-seven".
+- Return ONLY valid JSON with keys: "voice", "rate", "narration", "scenes" (exactly 4 scenes).
+- Scene types in order: 1="chase", 2="engine", 3="dyno", 4="impact".
+- Each scene object must have:
+  - "start" (0.0 for scene 1)
+  - "trigger_word" (single lowercase word from narration where scene 2, 3, 4 should start)
+  - "type" ("chase" | "engine" | "dyno" | "impact")
+  - "sfx" ("whoosh" | "turbo" | "dyno" | "slam")
+  - "shake" (boolean)
+  - "tag" (max 18 chars uppercase)
+  - "title" (max 18 chars uppercase)
+  - "subtitle" (max 28 chars)
+  - "accent" (RGB list like [244, 63, 94])
+  - "gauge_max" (integer real redline RPM for scene 3, e.g. 6200 or 8500)
+  - "stamp" (short uppercase stamp for scene 4 like "BEAST!" or "LEGEND!")
+  - "prompt" (detailed 2.5D Initial-D anime illustration prompt in 9:16 vertical framing, explicitly keeping the top 40% clean dark/open sky for subtitles, no text/gauges in image, and including the channel mascot: "small cute white 2D stick-figure mascot wearing a flowing red scarf")
+"""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"parts": [{"text": instruction}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        raw_text = body["candidates"][0]["content"]["parts"][0]["text"].strip()
+        raw_text = re.sub(r"^```json\s*|\s*```$", "", raw_text)
+        parsed = json.loads(raw_text)
+        if isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) >= 4 and parsed.get("narration"):
+            parsed.setdefault("voice", "en-US-ChristopherNeural")
+            parsed.setdefault("rate", "+12%")
+            print(f"Gemini senaryoyu otomatik oluşturdu: {car_name}")
+            return parsed
+    except Exception as exc:
+        print(f"Otomatik senaryo uyarısı, yedek şablon kullanılıyor: {exc}")
+
+    return build_fallback_script(car_name, rival_car, custom_narration)
+
+
 def fit_pil_image(img: Image.Image) -> Image.Image:
     img = img.convert("RGBA")
     src_w, src_h = img.size
@@ -88,75 +209,192 @@ def natural_sort_key(text: str):
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
 
 
+def try_gemini_image(prompt: str, api_key: str, ref_b64: str | None = None) -> Image.Image | None:
+    if not api_key:
+        return None
+
+    gemini_models = [
+        "gemini-2.5-flash-image",
+        "gemini-2.0-flash-exp-image-generation",
+    ]
+    for model_name in gemini_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        parts = []
+        if ref_b64:
+            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": ref_b64}})
+            parts.append({
+                "text": (
+                    "Keep the exact same car model, paint color, and the same small cute white 2D stick-figure mascot "
+                    "wearing a red scarf from the reference image. " + prompt
+                )
+            })
+        else:
+            parts.append({"text": prompt})
+
+        payload = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                "imageConfig": {"aspectRatio": "9:16"}
+            }
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=75) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            for cand in body.get("candidates", []):
+                for part in cand.get("content", {}).get("parts", []):
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        img = Image.open(io.BytesIO(base64.b64decode(inline["data"])))
+                        img.load()
+                        print(f"Google AI Studio ({model_name}) başarılı.")
+                        return img
+        except Exception as exc:
+            print(f"Gemini ({model_name}) denemesi atlandı: {exc}")
+
+    imagen_url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={api_key}"
+    imagen_payload = {
+        "instances": [{"prompt": prompt}],
+        "parameters": {"sampleCount": 1, "aspectRatio": "9:16"}
+    }
+    try:
+        req = urllib.request.Request(
+            imagen_url,
+            data=json.dumps(imagen_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=75) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        preds = body.get("predictions", [])
+        if preds and preds[0].get("bytesBase64Encoded"):
+            img = Image.open(io.BytesIO(base64.b64decode(preds[0]["bytesBase64Encoded"])))
+            img.load()
+            print("Google Imagen 3 başarılı.")
+            return img
+    except Exception as exc:
+        print(f"Imagen 3 denemesi atlandı: {exc}")
+
+    return None
+
+
 def try_huggingface_image(prompt: str, hf_token: str) -> Image.Image | None:
     if not hf_token:
         return None
     InferenceClient = ensure_hf_client()
-    attempts = [
-        ("hf-inference", "black-forest-labs/FLUX.1-schnell"),
-        ("hf-inference", "stabilityai/stable-diffusion-xl-base-1.0"),
-        (None, "black-forest-labs/FLUX.1-schnell"),
-    ]
-    for provider, model_id in attempts:
-        try:
-            client = InferenceClient(provider=provider, token=hf_token) if provider else InferenceClient(token=hf_token)
-            try:
-                raw_img = client.text_to_image(prompt, model=model_id, width=768, height=1344)
-            except TypeError:
-                raw_img = client.text_to_image(prompt, model=model_id)
-            if raw_img and raw_img.size[0] >= 256:
-                print(f"Hugging Face ({model_id}) başarılı.")
-                return raw_img
-        except Exception as exc:
-            print(f"HF denemesi ({provider}/{model_id}) atlandı: {exc}")
+    try:
+        client = InferenceClient(provider="hf-inference", token=hf_token)
+        raw_img = client.text_to_image(prompt, model="black-forest-labs/FLUX.1-schnell", width=768, height=1344)
+        if raw_img and raw_img.size[0] >= 256:
+            print("Hugging Face (FLUX.1-schnell) başarılı.")
+            return raw_img
+    except Exception as exc:
+        print(f"HF denemesi atlandı: {exc}")
     return None
 
 
-def try_pollinations_image(prompt: str, scene_idx: int) -> Image.Image | None:
-    encoded = urllib.parse.quote(prompt, safe="")
-    seed = 100 + scene_idx * 37
-    urls = [
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&model=flux&seed={seed}&nologo=true",
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true",
-    ]
-    for attempt in range(2):
-        for url in urls:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=75) as resp:
-                    data = resp.read()
-                img = Image.open(io.BytesIO(data))
-                img.load()
-                if img.size[0] >= 256 and img.size[1] >= 256:
-                    print(f"Yedek FLUX motoru (Pollinations) Sahne {scene_idx + 1} için başarılı.")
+def try_aihorde_image(prompt: str, scene_idx: int) -> Image.Image | None:
+    submit_url = "https://aihorde.net/api/v2/generate/async"
+    headers = {
+        "apikey": "0000000000",
+        "Content-Type": "application/json",
+        "Client-Agent": "GearheadSnapshots:1.0:github"
+    }
+    payload = {
+        "prompt": prompt,
+        "params": {
+            "width": 576,
+            "height": 1024,
+            "steps": 22,
+            "cfg_scale": 7.0,
+            "sampler_name": "k_euler_a",
+            "seed": str(101 + scene_idx * 41)
+        },
+        "nsfw": False,
+        "censor_nsfw": True,
+        "r2": True
+    }
+    try:
+        req = urllib.request.Request(
+            submit_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            job = json.loads(resp.read().decode("utf-8"))
+        job_id = job.get("id")
+        if not job_id:
+            return None
+
+        print(f"AI Horde kuyruğuna alındı (Sahne {scene_idx + 1}, ID: {job_id})...")
+        for _ in range(35):
+            time.sleep(4)
+            chk_req = urllib.request.Request(
+                f"https://aihorde.net/api/v2/generate/check/{job_id}",
+                headers=headers
+            )
+            with urllib.request.urlopen(chk_req, timeout=20) as cresp:
+                status = json.loads(cresp.read().decode("utf-8"))
+            if status.get("done"):
+                st_req = urllib.request.Request(
+                    f"https://aihorde.net/api/v2/generate/status/{job_id}",
+                    headers=headers
+                )
+                with urllib.request.urlopen(st_req, timeout=25) as sresp:
+                    full_st = json.loads(sresp.read().decode("utf-8"))
+                gens = full_st.get("generations", [])
+                if gens and gens[0].get("img"):
+                    img_ref = gens[0]["img"]
+                    if img_ref.startswith("http"):
+                        with urllib.request.urlopen(img_ref, timeout=45) as iresp:
+                            img = Image.open(io.BytesIO(iresp.read()))
+                    else:
+                        img = Image.open(io.BytesIO(base64.b64decode(img_ref)))
+                    img.load()
+                    print(f"AI Horde Sahne {scene_idx + 1} başarılı.")
                     return img
-            except Exception as exc:
-                print(f"Yedek motor deneme {attempt + 1} uyarısı: {exc}")
-                time.sleep(2)
+                break
+    except Exception as exc:
+        print(f"AI Horde uyarısı: {exc}")
     return None
 
 
-def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str) -> Image.Image:
+def generate_ai_scene_image(prompt: str, scene_idx: int, temp_dir: str, ref_b64: str | None) -> tuple[Image.Image, str | None]:
     if not prompt:
-        raise RuntimeError(f"Sahne {scene_idx + 1} için script_data.json içinde 'prompt' alanı eksik!")
+        raise RuntimeError(f"Sahne {scene_idx + 1} için 'prompt' alanı eksik!")
 
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     hf_token = os.environ.get("HF_TOKEN", "").strip()
-    print(f"Sahne {scene_idx + 1} AI ile çiziliyor (HF_TOKEN aktif: {bool(hf_token)})...")
+    print(f"Sahne {scene_idx + 1} AI ile çiziliyor...")
 
-    raw_img = try_huggingface_image(prompt, hf_token)
+    raw_img = try_gemini_image(prompt, gemini_key, ref_b64)
     if raw_img is None:
-        raw_img = try_pollinations_image(prompt, scene_idx)
+        raw_img = try_huggingface_image(prompt, hf_token)
+    if raw_img is None:
+        raw_img = try_aihorde_image(prompt, scene_idx)
 
     if raw_img is None:
         raise RuntimeError(f"Sahne {scene_idx + 1} hiçbir AI görsel servisinden indirilemedi.")
 
     save_path = os.path.join(temp_dir, f"ai_scene_{scene_idx + 1}.png")
     raw_img.save(save_path)
-    return fit_pil_image(raw_img)
+
+    if ref_b64 is None:
+        buf = io.BytesIO()
+        raw_img.convert("RGB").resize((576, 1024), RESAMPLE_LANCZOS).save(buf, format="JPEG", quality=85)
+        ref_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    return fit_pil_image(raw_img), ref_b64
 
 
 def prepare_scene_images(scenes: list, temp_dir: str):
-    """Önce assets/ içindeki manuel görsellere bakar; yoksa AI ile 4 sahneyi otomatik çizer."""
     valid_exts = (".jpg", ".jpeg", ".png", ".webp")
     search_folders = ["assets"] if os.path.isdir("assets") else ["."]
     all_files = []
@@ -167,6 +405,7 @@ def prepare_scene_images(scenes: list, temp_dir: str):
                 all_files.append(os.path.join(folder, fname))
 
     used_paths = set()
+    ref_b64 = None
     for idx, sc in enumerate(scenes):
         target_num = str(idx + 1)
         chosen_path = None
@@ -190,7 +429,8 @@ def prepare_scene_images(scenes: list, temp_dir: str):
             print(f"Sahne {idx + 1} manuel görselden yüklendi -> {chosen_path}")
             sc["_bg_img"] = load_and_fit_image(chosen_path)
         else:
-            sc["_bg_img"] = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir)
+            img, ref_b64 = generate_ai_scene_image(sc.get("prompt", ""), idx, temp_dir, ref_b64)
+            sc["_bg_img"] = img
 
 
 def normalize_word_events(word_events: list) -> list:
@@ -397,7 +637,8 @@ def resolve_scene_timings(scenes: list, word_events: list, total_duration: float
         if matched_time is not None:
             sc["start"] = matched_time
         else:
-            sc["start"] = max(min_start, float(sc.get("start", min_start)))
+            default_t = (total_duration / len(resolved)) * i
+            sc["start"] = max(min_start, float(sc.get("start", default_t)))
 
     for i in range(len(resolved) - 1):
         resolved[i]["end"] = resolved[i + 1]["start"]
@@ -517,14 +758,11 @@ def get_active_scene(t: float, scenes: list) -> dict:
 
 
 def draw_anime_speed_lines(ov_draw: ImageDraw.ImageDraw, t: float, intensity: float = 1.0, tint: tuple = (210, 240, 255)):
-    bands = [
-        (230, 325),
-        (1690, 1890),
-    ]
+    bands = [(230, 325), (1690, 1890)]
     streak_idx = 0
     for y_min, y_max in bands:
         span = y_max - y_min
-        for k in range(7):
+        for _ in range(7):
             streak_idx += 1
             speed = 2350.0 + (streak_idx % 4) * 480.0
             cycle_w = W + 640.0
@@ -713,8 +951,16 @@ async def main():
     temp_dir = "temp_build"
     os.makedirs(temp_dir, exist_ok=True)
 
-    with open("script_data.json", "r", encoding="utf-8") as f:
-        data = json.load(f)
+    car_name = os.environ.get("CAR_NAME", "").strip()
+    rival_car = os.environ.get("RIVAL_CAR", "Toyota Supra MK4").strip() or "Toyota Supra MK4"
+    custom_narration = os.environ.get("CUSTOM_NARRATION", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    if car_name:
+        data = generate_auto_script(car_name, rival_car, custom_narration, gemini_key)
+    else:
+        with open("script_data.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
 
     audio_path = os.path.join(temp_dir, "voice.mp3")
     sfx_path = os.path.join(temp_dir, "sfx.wav")
