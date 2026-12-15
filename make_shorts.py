@@ -66,46 +66,46 @@ def load_and_fit_image(path: str) -> Image.Image:
 
 
 def score_image_for_scene(img: Image.Image) -> dict:
-    """Dosya adı ne olursa olsun 4 sahne görselini renk imzasından otomatik tanır."""
+    """4 sahne görselini ayırt edici bölgelerinden hatasız eşleştirir."""
     small = img.convert("RGB").resize((108, 192))
     px = small.load()
 
-    # 1. Gün batımı Tokyo otoyol (y: 84..116 arası sıcak turuncu ufuk)
+    # 1. Gün batımı Tokyo otoyol (ufuk çizgisinde sıcak turuncu gökyüzü)
     sunset_diff = 0.0
     cnt_sky = 0
-    for y in range(84, 116):
+    for y in range(75, 112):
         for x in range(10, 98):
             r, g, b = px[x, y]
             sunset_diff += (r - b)
             cnt_sky += 1
     sunset_score = sunset_diff / max(1, cnt_sky)
 
-    # 2. X-Ray Rotary motor (ön kaput bölgesinde parlak camgöbeği/mavi parıltı)
+    # 2. X-Ray Rotary motor (yalnızca kaput dikdörtgeninde x:24..62, y:122..142 mavi/camgöbeği)
     cyan_hood = 0
-    for y in range(112, 148):
-        for x in range(15, 68):
+    for y in range(122, 142):
+        for x in range(24, 62):
             r, g, b = px[x, y]
-            if b - r > 35 and g > 120:
+            if b > r + 15:
                 cyan_hood += 1
     xray_score = float(cyan_hood)
 
-    # 3. Dyno garajı (üst duvar nötr gri ve sol egzozda turuncu-mavi alev)
-    neutral_wall = 0
-    for y in range(25, 72):
-        for x in range(15, 95):
+    # 3. Dyno garajı (üst tavanda mavi gece gökyüzü yerine nötr siyah/koyu gri tavan)
+    neutral_ceiling = 0
+    for y in range(10, 50):
+        for x in range(10, 98):
             r, g, b = px[x, y]
-            if abs(r - b) < 16 and 35 < r < 95:
-                neutral_wall += 1
-    dyno_score = float(neutral_wall) * 0.4
+            if r < 45 and abs(b - r) < 10:
+                neutral_ceiling += 1
+    dyno_score = float(neutral_ceiling)
 
-    # 4. Final enerji patlaması (kızıl ve mavi anime enerji çizgileri)
+    # 4. Final enerji patlaması (alt asfaltta y:155..188 kırmızı ve mavi enerji çizgileri)
     energy_px = 0
-    for y in range(95, 175):
+    for y in range(155, 188):
         for x in range(5, 103):
             r, g, b = px[x, y]
-            if (r > 185 and b < 85) or (b > 185 and r < 85):
+            if b > 165 or (r > 185 and b < 90):
                 energy_px += 1
-    impact_score = float(energy_px) - (cyan_hood * 0.4)
+    impact_score = float(energy_px)
 
     return {
         "chase": sunset_score,
@@ -134,7 +134,8 @@ def discover_all_scene_images(scenes: list):
             sc["_bg_img"] = None
         return
 
-    priority_types = ["dyno", "engine", "chase", "impact"]
+    # Önce en belirgin 3 sahneyi (chase -> engine -> dyno) kilitle, kalan 4. görseli impact'e ver
+    priority_types = ["chase", "engine", "dyno", "impact"]
     assigned = {}
 
     for stype in priority_types:
