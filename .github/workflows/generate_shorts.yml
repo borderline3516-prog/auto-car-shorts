@@ -4,39 +4,35 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-shorts:
+  build-video:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Depoyu çek
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Python kur
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
-      - name: FFmpeg ve fontları kur
+      - name: Install System Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-liberation
 
-      - name: Python kütüphanelerini kur
+      - name: Install Python Packages
         run: |
           pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install edge-tts pillow huggingface_hub
 
-      - name: Shorts videosunu üret
-        env:
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-        run: |
-          python make_shorts.py
-- name: Generate Shorts Video
+      - name: Generate Shorts Video
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python make_shorts.py
-      - name: Üretilen MP4 dosyasını yükle
+
+      - name: Upload Final Video
         uses: actions/upload-artifact@v4
         with:
-          name: youtube-shorts-video
+          name: final_shorts
           path: final_shorts.mp4
