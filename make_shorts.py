@@ -9,8 +9,9 @@ import edge_tts
 
 OUTPUT_VIDEO = "final_shorts.mp4"
 TMP_DIR = Path("tmp_build")
-VOICE = "en-US-ChristopherNeural"
-VOICE_RATE = "+12%"
+VOICE = "en-US-GuyNeural"
+VOICE_RATE = "+20%"
+VOICE_PITCH = "+2Hz"
 
 HUD_TITLE = "DODGE VIPER RT/10"
 HUD_SUBTITLE = "8.0L V10  •  400 HP  •  NO ABS"
@@ -33,13 +34,14 @@ DISPLAY_MERGE_RULES = [
     (["r", "x", "seven"], "RX-7"),
 ]
 
+# 1. ve 2. sahne doğru sıraya alındı (Drift açılış -> Kaput & V10 -> Dyno -> Final kalkış)
 SCENES = [
     {
-        "pattern": "Hailuo_Video_25D Japanese ani*",
+        "pattern": "Hailuo_Video_25D cel-shaded*",
         "text": "No ABS. No traction control. Just a massive V10 trying to kill you.",
     },
     {
-        "pattern": "Hailuo_Video_25D cel-shaded*",
+        "pattern": "Hailuo_Video_25D Japanese ani*",
         "text": "In 1992, Dodge stuffed an 8-liter Lamborghini-tuned truck engine inside the Viper RT/10.",
     },
     {
@@ -60,6 +62,15 @@ def find_asset(pattern: str) -> str:
         existing = [p.name for p in assets_dir.iterdir()] if assets_dir.exists() else []
         raise FileNotFoundError(f"Eşleşen video yok: {pattern} | Mevcutlar: {existing}")
     return str(matches[0])
+
+
+def find_optional_audio(names: list[str]) -> str | None:
+    assets_dir = Path("assets")
+    for name in names:
+        candidate = assets_dir / name
+        if candidate.exists():
+            return str(candidate)
+    return None
 
 
 def run_cmd(cmd: list[str]) -> None:
@@ -133,6 +144,8 @@ async def generate_scene_tts(text: str, out_mp3: Path) -> list[dict]:
     kwargs = {"text": tts_text, "voice": VOICE, "rate": VOICE_RATE}
 
     sig_params = inspect.signature(edge_tts.Communicate.__init__).parameters
+    if "pitch" in sig_params:
+        kwargs["pitch"] = VOICE_PITCH
     if "boundary" in sig_params:
         kwargs["boundary"] = "WordBoundary"
 
@@ -173,18 +186,45 @@ def escape_ass(text: str) -> str:
     return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-def build_ass_subtitles(all_words: list[dict], total_duration: float, out_ass: Path) -> None:
+def group_scene_words(words: list[dict], max_words: int = 2, max_chars: int = 15) -> list[list[dict]]:
+    chunks = []
+    current = []
+    current_chars = 0
+
+    for w in words:
+        w_text = w["text"]
+        added_len = len(w_text) + (1 if current else 0)
+        if current and (len(current) >= max_words or current_chars + added_len > max_chars):
+            chunks.append(current)
+            current = []
+            current_chars = 0
+
+        current.append(w)
+        current_chars += len(w_text) + (1 if len(current) > 1 else 0)
+
+        if re.search(r"[.,!?]$", w_text):
+            chunks.append(current)
+            current = []
+            current_chars = 0
+
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def build_ass_subtitles(scenes_words: list[list[dict]], total_duration: float, out_ass: Path) -> None:
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
         "PlayResX: 1080\n"
         "PlayResY: 1920\n"
+        "WrapStyle: 2\n"
         "ScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\n"
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         "Style: HUDTitle,DejaVu Sans,52,&H0000D7FF,&H000000FF,&H00000000,&H99000000,-1,0,0,0,100,100,1,0,3,16,0,8,40,40,105,1\n"
         "Style: HUDSub,DejaVu Sans,34,&H00FFFFFF,&H000000FF,&H00000000,&H99000000,-1,0,0,0,100,100,1,0,3,12,0,8,40,40,185,1\n"
-        "Style: Caption,DejaVu Sans,78,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,70,70,450,1\n\n"
+        "Style: Caption,DejaVu Sans,76,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,460,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -193,23 +233,33 @@ def build_ass_subtitles(all_words: list[dict], total_duration: float, out_ass: P
     lines.append(f"Dialogue: 0,0:00:00.00,{end_all},HUDTitle,,0,0,0,,{escape_ass(HUD_TITLE)}\n")
     lines.append(f"Dialogue: 0,0:00:00.00,{end_all},HUDSub,,0,0,0,,{escape_ass(HUD_SUBTITLE)}\n")
 
-    group_size = 3
-    for g_start in range(0, len(all_words), group_size):
-        group = all_words[g_start : g_start + group_size]
+    all_chunks = []
+    for scene_words in scenes_words:
+        all_chunks.extend(group_scene_words(scene_words))
+
+    for c_idx, group in enumerate(all_chunks):
+        next_chunk_start = (
+            all_chunks[c_idx + 1][0]["start"]
+            if c_idx + 1 < len(all_chunks)
+            else total_duration
+        )
         for active_idx, active_word in enumerate(group):
             t_start = active_word["start"]
             if active_idx + 1 < len(group):
-                t_end = max(active_word["end"], group[active_idx + 1]["start"])
+                t_end = group[active_idx + 1]["start"]
             else:
-                t_end = active_word["end"] + 0.08
+                t_end = min(active_word["end"] + 0.04, next_chunk_start - 0.01)
+
             if t_end <= t_start:
-                t_end = t_start + 0.12
+                t_end = min(t_start + 0.08, next_chunk_start)
+            if t_end <= t_start:
+                continue
 
             parts = []
             for idx, w in enumerate(group):
                 txt = escape_ass(w["text"].upper())
                 if idx == active_idx:
-                    parts.append(r"{\c&H0000FFFF&\fscx108\fscy108}" + txt)
+                    parts.append(r"{\c&H0000FFFF&\fscx110\fscy110}" + txt)
                 else:
                     parts.append(r"{\c&H00FFFFFF&\fscx100\fscy100}" + txt)
 
@@ -266,7 +316,7 @@ def prepare_scene_video(input_video: str, target_dur: float, out_video: Path) ->
 
 async def main() -> None:
     TMP_DIR.mkdir(parents=True, exist_ok=True)
-    all_words = []
+    scenes_words = []
     video_parts = []
     audio_parts = []
     current_offset = 0.0
@@ -287,7 +337,7 @@ async def main() -> None:
                 "-i",
                 str(raw_mp3),
                 "-af",
-                "apad=pad_dur=0.08",
+                "apad=pad_dur=0.02",
                 "-ar",
                 "44100",
                 "-ac",
@@ -297,14 +347,15 @@ async def main() -> None:
         )
 
         scene_dur = get_duration(str(clean_wav))
-        for w in words:
-            all_words.append(
-                {
-                    "text": w["text"],
-                    "start": w["start"] + current_offset,
-                    "end": w["end"] + current_offset,
-                }
-            )
+        shifted_words = [
+            {
+                "text": w["text"],
+                "start": w["start"] + current_offset,
+                "end": w["end"] + current_offset,
+            }
+            for w in words
+        ]
+        scenes_words.append(shifted_words)
 
         prepare_scene_video(video_path, scene_dur, clean_mp4)
         video_parts.append(clean_mp4)
@@ -322,38 +373,65 @@ async def main() -> None:
     run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(merged_audio)])
 
     ass_path = TMP_DIR / "subtitles.ass"
-    build_ass_subtitles(all_words, current_offset, ass_path)
+    build_ass_subtitles(scenes_words, current_offset, ass_path)
 
-    run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(merged_video),
-            "-i",
-            str(merged_audio),
-            "-vf",
-            f"ass={ass_path.as_posix()}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            OUTPUT_VIDEO,
-        ]
-    )
+    extra_inputs = []
+    filter_parts = ["[1:a]volume=1.0[voice]"]
+    mix_labels = ["[voice]"]
+    input_idx = 2
+
+    bgm_file = find_optional_audio(["bgm.mp3", "bgm.wav", "music.mp3", "music.wav"])
+    if bgm_file:
+        extra_inputs += ["-stream_loop", "-1", "-i", bgm_file]
+        filter_parts.append(f"[{input_idx}:a]volume=0.14[bgm]")
+        mix_labels.append("[bgm]")
+        input_idx += 1
+
+    exhaust_file = find_optional_audio(["exhaust.mp3", "exhaust.wav", "engine.mp3", "engine.wav"])
+    if exhaust_file:
+        extra_inputs += ["-stream_loop", "-1", "-i", exhaust_file]
+        filter_parts.append(f"[{input_idx}:a]volume=0.25[exh]")
+        mix_labels.append("[exh]")
+        input_idx += 1
+
+    final_cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(merged_video),
+        "-i",
+        str(merged_audio),
+        *extra_inputs,
+        "-vf",
+        f"ass={ass_path.as_posix()}",
+    ]
+
+    if len(mix_labels) > 1:
+        filter_complex = (
+            ";".join(filter_parts)
+            + f";{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+        )
+        final_cmd += ["-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[aout]"]
+    else:
+        final_cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+
+    final_cmd += [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        OUTPUT_VIDEO,
+    ]
+    run_cmd(final_cmd)
 
     print(f"\nTAMAMLANDI! Final video hazır: {OUTPUT_VIDEO} ({current_offset:.2f} sn)")
 
