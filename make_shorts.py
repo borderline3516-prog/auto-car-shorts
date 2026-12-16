@@ -39,26 +39,37 @@ DISPLAY_MERGE_RULES = [
     (["r", "x", "seven"], "RX-7"),
 ]
 
-# 4 Sahnelik Dodge Viper RT/10 Senaryosu
+# 4 Sahnelik Dodge Viper RT/10 Senaryosu (assets içindeki dosya desenleriyle)
 SCENES = [
     {
-        "video": "assets/1.mp4",
+        "pattern": "Hailuo_Video_25D Japanese anime*",
         "text": "No ABS. No traction control. Just a massive V10 trying to kill you.",
     },
     {
-        "video": "assets/2.mp4",
+        "pattern": "Hailuo_Video_25D cel-shaded*",
         "text": "In 1992, Dodge stuffed an 8-liter Lamborghini-tuned truck engine inside the Viper RT/10.",
     },
     {
-        "video": "assets/3.mp4",
+        "pattern": "PixVerse_V6_Image_Text_540P_25D_celshaded_Japa.mp4",
         "text": "400 horsepower, zero roof, and side exhausts so hot they literally burned your legs.",
     },
     {
-        "video": "assets/4.mp4",
+        "pattern": "PixVerse_V6_Image_Text_540P_25D_celshaded_Japa (1).mp4",
         "text": "It wasn't built to be safe. Could you actually survive driving one? Comment below!",
     },
 ]
 # ===========================================
+
+
+def find_asset(pattern: str) -> str:
+    assets_dir = Path("assets")
+    matches = sorted(assets_dir.glob(pattern))
+    if not matches:
+        existing = [p.name for p in assets_dir.iterdir()] if assets_dir.exists() else []
+        raise FileNotFoundError(
+            f"Eşleşen video bulunamadı: {pattern} | assets içindekiler: {existing}"
+        )
+    return str(matches[0])
 
 
 def run_cmd(cmd: list[str]) -> None:
@@ -106,19 +117,19 @@ def merge_display_words(words: list[dict]) -> list[dict]:
     while i < n:
         matched = False
         for seq, display_text in DISPLAY_MERGE_RULES:
-            L = len(seq)
-            if i + L <= n:
-                chunk_clean = [clean_token(words[i + k]["text"]) for k in range(L)]
+            length = len(seq)
+            if i + length <= n:
+                chunk_clean = [clean_token(words[i + k]["text"]) for k in range(length)]
                 if chunk_clean == seq:
-                    punct = trailing_punct(words[i + L - 1]["text"])
+                    punct = trailing_punct(words[i + length - 1]["text"])
                     merged.append(
                         {
                             "text": display_text + punct,
                             "start": words[i]["start"],
-                            "end": words[i + L - 1]["end"],
+                            "end": words[i + length - 1]["end"],
                         }
                     )
-                    i += L
+                    i += length
                     matched = True
                     break
         if not matched:
@@ -156,7 +167,7 @@ async def generate_scene_tts(text: str, out_mp3: Path) -> list[dict]:
 
     words = merge_display_words(words)
 
-    # Herhangi bir API değişikliğinde boş kalırsa zamanı kelimelere eşit böl
+    # API değişikliğinde WordBoundary boş gelirse süreyi kelimelere böl
     if not words:
         dur = get_duration(str(out_mp3))
         raw_words = text.split()
@@ -189,7 +200,7 @@ def escape_ass(text: str) -> str:
 def build_ass_subtitles(
     all_words: list[dict], total_duration: float, out_ass: Path
 ) -> None:
-    header = f"""[Script Info]
+    header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
@@ -218,216 +229,4 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # Kelimeleri 3'erli gruplar halinde sarı vurgulu olarak yaz
     group_size = 3
     for g_start in range(0, len(all_words), group_size):
-        group = all_words[g_start : g_start + group_size]
-        for active_idx, active_word in enumerate(group):
-            t_start = active_word["start"]
-            if active_idx + 1 < len(group):
-                t_end = max(active_word["end"], group[active_idx + 1]["start"])
-            else:
-                t_end = active_word["end"] + 0.08
-
-            if t_end <= t_start:
-                t_end = t_start + 0.12
-
-            parts = []
-            for idx, w in enumerate(group):
-                txt = escape_ass(w["text"].upper())
-                if idx == active_idx:
-                    # Parlak sarı + hafif büyüme vurgusu
-                    parts.append(r"{\c&H0000FFFF&\fscx108\fscy108}" + txt)
-                else:
-                    parts.append(r"{\c&H00FFFFFF&\fscx100\fscy100}" + txt)
-
-            line_text = " ".join(parts)
-            lines.append(
-                f"Dialogue: 1,{fmt_ass_time(t_start)},{fmt_ass_time(t_end)},Caption,,0,0,0,,{line_text}\n"
-            )
-
-    out_ass.write_text("".join(lines), encoding="utf-8")
-
-
-def prepare_scene_video(
-    input_video: str, target_dur: float, out_video: Path
-) -> None:
-    if not os.path.exists(input_video):
-        raise FileNotFoundError(f"Video bulunamadı: {input_video}")
-
-    src_dur = get_duration(input_video)
-
-    # 9:16 (1080x1920) + kenar/filigran temizliği için merkezden yakınlaştırma
-    zoom_w = int(round(1080 * WATERMARK_ZOOM / 2) * 2)
-    zoom_h = int(round(1920 * WATERMARK_ZOOM / 2) * 2)
-
-    vf_filters = [
-        f"scale={zoom_w}:{zoom_h}:force_original_aspect_ratio=increase",
-        "crop=1080:1920:(iw-1080)/2:(ih-1920)/2",
-    ]
-
-    # Dış ses klipten biraz uzunsa klibi yumuşakça uzat; kısaysa kes
-    if target_dur > src_dur:
-        pts_factor = target_dur / src_dur
-        vf_filters.append(f"setpts={pts_factor:.6f}*PTS")
-
-    vf_filters.append("fps=30")
-    vf_chain = ",".join(vf_filters)
-
-    run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            input_video,
-            "-an",  # Orijinal video sesini tamamen sustur
-            "-vf",
-            vf_chain,
-            "-t",
-            f"{target_dur:.4f}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            str(out_video),
-        ]
-    )
-
-
-async def main() -> None:
-    TMP_DIR.mkdir(parents=True, exist_ok=True)
-
-    all_words = []
-    video_parts = []
-    audio_parts = []
-    current_offset = 0.0
-
-    for idx, scene in enumerate(SCENES, start=1):
-        raw_mp3 = TMP_DIR / f"tts_{idx}.mp3"
-        clean_wav = TMP_DIR / f"audio_{idx}.wav"
-        clean_mp4 = TMP_DIR / f"video_{idx}.mp4"
-
-        print(f"\n--- Sahne {idx} işleniyor ---")
-        words = await generate_scene_tts(scene["text"], raw_mp3)
-
-        # Sesi standart WAV'a çevir ve sahne sonuna 0.08s nefes payı ekle
-        run_cmd(
-            [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(raw_mp3),
-                "-af",
-                "apad=pad_dur=0.08",
-                "-ar",
-                "44100",
-                "-ac",
-                "2",
-                str(clean_wav),
-            ]
-        )
-
-        scene_dur = get_duration(str(clean_wav))
-
-        # Kelime zamanlarını toplam video zaman çizelgesine kaydır
-        for w in words:
-            all_words.append(
-                {
-                    "text": w["text"],
-                    "start": w["start"] + current_offset,
-                    "end": w["end"] + current_offset,
-                }
-            )
-
-        prepare_scene_video(scene["video"], scene_dur, clean_mp4)
-
-        video_parts.append(clean_mp4)
-        audio_parts.append(clean_wav)
-        current_offset += scene_dur
-
-    # 1. Videoları (sessiz) birleştir
-    v_list = TMP_DIR / "videos.txt"
-    v_list.write_text(
-        "\n".join(f"file '{p.name}'" for p in video_parts) + "\n", encoding="utf-8"
-    )
-    merged_video = TMP_DIR / "merged_video.mp4"
-    run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(v_list),
-            "-c",
-            "copy",
-            str(merged_video),
-        ]
-    )
-
-    # 2. Dış sesleri birleştir
-    a_list = TMP_DIR / "audios.txt"
-    a_list.write_text(
-        "\n".join(f"file '{p.name}'" for p in audio_parts) + "\n", encoding="utf-8"
-    )
-    merged_audio = TMP_DIR / "merged_audio.wav"
-    run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(a_list),
-            "-c",
-            "copy",
-            str(merged_audio),
-        ]
-    )
-
-    # 3. ASS altyazı + üst HUD dosyasını oluştur
-    ass_path = TMP_DIR / "subtitles.ass"
-    build_ass_subtitles(all_words, current_offset, ass_path)
-
-    # 4. Final render: sessiz birleşik video + dış ses + HUD & sarı vurgulu altyazı
-    run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(merged_video),
-            "-i",
-            str(merged_audio),
-            "-vf",
-            f"ass={ass_path.as_posix()}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            OUTPUT_VIDEO,
-        ]
-    )
-
-    print(f"\nTAMAMLANDI! Final video hazır: {OUTPUT_VIDEO} ({current_offset:.2f} sn)")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        
