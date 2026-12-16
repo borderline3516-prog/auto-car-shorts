@@ -1,4 +1,4 @@
-import os
+import re
 import sys
 import subprocess
 from pathlib import Path
@@ -16,32 +16,60 @@ SCRIPT_TEXT = (
 
 FPS = 30
 FADE_DUR = 0.18
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".jfif", ".bmp", ".avif"}
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
 
 
-def find_file(stem: str, exts: tuple[str, ...]) -> Path | None:
-    for ext in exts:
-        p = ASSETS_DIR / f"{stem}{ext}"
-        if p.exists():
-            return p
-        p_upper = ASSETS_DIR / f"{stem}{ext.upper()}"
-        if p_upper.exists():
-            return p_upper
+def clean_stem(p: Path, exts: set[str]) -> str:
+    """1.jpg.jpg veya voice.mp3.mp3 gibi çift uzantıları temizler."""
+    name = p.name.lower()
+    changed = True
+    while changed:
+        changed = False
+        for ext in exts:
+            if name.endswith(ext):
+                name = name[: -len(ext)]
+                changed = True
+    return name.strip()
+
+
+def get_search_dirs() -> list[Path]:
+    dirs = []
+    if ASSETS_DIR.exists() and ASSETS_DIR.is_dir():
+        dirs.append(ASSETS_DIR)
+    dirs.append(Path("."))
+    return dirs
+
+
+def find_audio(target_stem: str) -> Path | None:
+    target = target_stem.lower()
+    for d in get_search_dirs():
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
+                if clean_stem(f, AUDIO_EXTS) == target:
+                    return f
     return None
 
 
 def find_numbered_images() -> list[Path]:
-    exts = (".jpg", ".jpeg", ".png", ".webp")
-    images = []
-    idx = 1
-    while True:
-        found = find_file(str(idx), exts)
-        if not found:
-            break
-        images.append(found)
-        idx += 1
-    if not images:
-        raise FileNotFoundError("assets/ klasöründe 1.jpg, 2.jpg ... fotoğrafları bulunamadı!")
-    return images
+    for d in get_search_dirs():
+        all_files = sorted(d.iterdir())
+        print(f"[{d}] içindeki dosyalar:", [f.name for f in all_files if f.is_file()])
+        images = [f for f in all_files if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
+        if images:
+            def sort_key(p: Path):
+                stem = clean_stem(p, IMAGE_EXTS)
+                nums = re.findall(r"\d+", stem)
+                return (int(nums[0]) if nums else 9999, p.name.lower())
+
+            images.sort(key=sort_key)
+            print("Kullanılacak fotoğraflar:", [img.name for img in images])
+            return images
+
+    raise FileNotFoundError(
+        "Ne assets/ içinde ne de ana klasörde hiç görsel bulunamadı! "
+        "Fotoğrafları GitHub'a yükleyip Commit changes yaptığından emin ol."
+    )
 
 
 def get_audio_duration(audio_path: Path) -> float:
@@ -94,7 +122,6 @@ def get_word_timestamps(audio_path: Path, script_text: str, total_dur: float) ->
     except Exception as e:
         print(f"Whisper uyarısı, yedek zamanlamaya geçiliyor: {e}")
 
-    # Yedek zamanlama (karakter uzunluğuna göre orantılı)
     raw_words = script_text.split()
     weights = [len(w) + (3 if w[-1] in ".?!" else 1 if w[-1] == "," else 0) for w in raw_words]
     total_w = sum(weights)
@@ -172,7 +199,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, item in enumerate(chunk):
                 word_up = esc_ass(item["word"].upper())
                 if j == i:
-                    parts.append(r"{\c&H00FFFF&\fscx108\fscy108}" + word_up + r"{\c&HFFFFFF&\fscx100\fscy100}")
+                    parts.append(
+                        r"{\c&H00FFFF&\fscx108\fscy108}"
+                        + word_up
+                        + r"{\c&HFFFFFF&\fscx100\fscy100}"
+                    )
                 else:
                     parts.append(word_up)
             dialogue = " ".join(parts)
@@ -186,19 +217,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def build_video() -> None:
     images = find_numbered_images()
-    voice = find_file("voice", (".mp3", ".wav", ".m4a"))
+    voice = find_audio("voice") or find_audio("orta")
     if not voice:
-        raise FileNotFoundError("assets/voice.mp3 bulunamadı!")
+        raise FileNotFoundError("voice.mp3 (veya orta.mp3) dosyası bulunamadı!")
 
-    sfx1 = find_file("sfx1", (".mp3", ".wav", ".m4a"))
-    sfx2 = find_file("sfx2", (".mp3", ".wav", ".m4a"))
-    bgm = find_file("bgm", (".mp3", ".wav", ".m4a"))
+    sfx1 = find_audio("sfx1")
+    sfx2 = find_audio("sfx2")
+    bgm = find_audio("bgm")
+
+    print(f"Ses: {voice} | SFX1: {sfx1} | SFX2: {sfx2} | BGM: {bgm}")
 
     voice_dur = get_audio_duration(voice)
     target_dur = voice_dur + 0.35
     n = len(images)
 
-    # Her kare için tam frame sayısını hesapla (xfade kaymasını sıfırlar)
     fade = FADE_DUR if n > 1 else 0.0
     raw_clip_dur = (target_dur + (n - 1) * fade) / n
     frames_per_clip = max(30, int(round(raw_clip_dur * FPS)))
@@ -236,30 +268,25 @@ def build_video() -> None:
         cmd += ["-stream_loop", "-1", "-i", str(bgm)]
         next_idx += 1
 
-    # Fotoğraflara akıcı 2x çözünürlükte Ken Burns (zoom/pan) uygula
     filters = []
     for i in range(n):
         mode = i % 4
         if mode == 0:
-            # Hızlı zoom-in (açılış ve vurucu sahneler)
             zp = (
                 f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
                 f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             )
         elif mode == 1:
-            # Akıcı zoom-out (motor detayı / final açılımı)
             zp = (
                 f"zoompan=z='max(1.0,1.14-0.14*on/{frames_per_clip})'"
                 f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             )
         elif mode == 2:
-            # Zoom-in + hafif sağa kaydırma
             zp = (
                 f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
                 f":x='(iw-iw/zoom)*(0.25+0.50*on/{frames_per_clip})':y='ih/2-(ih/zoom/2)'"
             )
         else:
-            # Zoom-in + hafif sola kaydırma
             zp = (
                 f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
                 f":x='(iw-iw/zoom)*(0.75-0.50*on/{frames_per_clip})':y='ih/2-(ih/zoom/2)'"
@@ -269,10 +296,9 @@ def build_video() -> None:
             f"[{i}:v]scale=2160:3840:force_original_aspect_ratio=increase,"
             f"crop=2160:3840,{zp}:d={frames_per_clip}:s=1080x1920:fps={FPS},"
             f"eq=contrast=1.05:saturation=1.08,vignette=0.52,"
-            f"setsar=1,format=yuv420p,settb=AVTB[v{i}]"
+            f"setsar=1,format=yuv420p,fps={FPS},settb=AVTB,setpts=PTS-STARTPTS[v{i}]"
         )
 
-    # Klipleri yumuşak xfade ile bağla
     if n == 1:
         last_v = "v0"
     else:
@@ -286,28 +312,26 @@ def build_video() -> None:
             prev = out_lbl
         last_v = prev
 
-    # Sarı vurgulu altyazıyı yak
     filters.append(f"[{last_v}]ass={SUBS_FILE.name}[vout]")
 
-    # Ses miksajı (dış ses ön planda, egzoz efektleri dengeli)
     audio_labels = ["a_voice"]
     filters.append(
-        f"[{voice_idx}:a]aformat=channel_layouts=stereo,volume=1.12,apad=whole_dur={total_video_dur:.3f}[a_voice]"
+        f"[{voice_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        f"volume=1.12,apad=whole_dur={total_video_dur:.3f}[a_voice]"
     )
 
     if sfx1_idx is not None:
         filters.append(
-            f"[{sfx1_idx}:a]aformat=channel_layouts=stereo,"
+            f"[{sfx1_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:2.6,asetpts=PTS-STARTPTS,"
             f"afade=t=out:st=1.7:d=0.9,volume=0.32[a_sfx1]"
         )
         audio_labels.append("a_sfx1")
 
     if sfx2_idx is not None:
-        # Son fotoğraf başladığı an (5. kare) ikinci egzoz girer
         last_scene_ms = int(max(0.0, (n - 1) * (clip_dur - fade)) * 1000)
         filters.append(
-            f"[{sfx2_idx}:a]aformat=channel_layouts=stereo,"
+            f"[{sfx2_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:3.0,asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d=0.15,afade=t=out:st=2.0:d=1.0,"
             f"adelay={last_scene_ms}|{last_scene_ms},volume=0.32[a_sfx2]"
@@ -317,7 +341,7 @@ def build_video() -> None:
     if bgm_idx is not None:
         fade_out_start = max(0.0, total_video_dur - 1.2)
         filters.append(
-            f"[{bgm_idx}:a]aformat=channel_layouts=stereo,"
+            f"[{bgm_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:{total_video_dur:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=out:st={fade_out_start:.3f}:d=1.2,volume=0.10[a_bgm]"
         )
