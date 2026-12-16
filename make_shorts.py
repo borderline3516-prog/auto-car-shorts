@@ -9,9 +9,8 @@ import edge_tts
 
 OUTPUT_VIDEO = "final_shorts.mp4"
 TMP_DIR = Path("tmp_build")
-VOICE = "en-US-GuyNeural"
-VOICE_RATE = "+20%"
-VOICE_PITCH = "+2Hz"
+VOICE = "en-US-AndrewNeural"
+VOICE_RATE = "+8%"
 
 HUD_TITLE = "DODGE VIPER RT/10"
 HUD_SUBTITLE = "8.0L V10  •  400 HP  •  NO ABS"
@@ -19,6 +18,7 @@ WATERMARK_ZOOM = 1.14
 
 PRONUNCIATION_MAP = {
     "RT/10": "R T Ten",
+    "V10": "V Ten",
     "MK4": "Mark Four",
     "GT-R": "G T R",
     "2JZ": "Two J Z",
@@ -28,13 +28,13 @@ PRONUNCIATION_MAP = {
 DISPLAY_MERGE_RULES = [
     (["r", "t", "ten"], "RT/10"),
     (["r-t", "ten"], "RT/10"),
+    (["v", "ten"], "V10"),
     (["mark", "four"], "MK4"),
     (["g", "t", "r"], "GT-R"),
     (["two", "j", "z"], "2JZ"),
     (["r", "x", "seven"], "RX-7"),
 ]
 
-# 1. ve 2. sahne doğru sıraya alındı (Drift açılış -> Kaput & V10 -> Dyno -> Final kalkış)
 SCENES = [
     {
         "pattern": "Hailuo_Video_25D cel-shaded*",
@@ -42,7 +42,7 @@ SCENES = [
     },
     {
         "pattern": "Hailuo_Video_25D Japanese ani*",
-        "text": "In 1992, Dodge stuffed an 8-liter Lamborghini-tuned truck engine inside the Viper RT/10.",
+        "text": "In 1992, Dodge stuffed an 8-liter, Lamborghini-tuned truck engine inside the Viper RT/10.",
     },
     {
         "pattern": "PixVerse_V6_Image_Text_540P_25D_celshaded_Japa.mp4",
@@ -139,13 +139,39 @@ def merge_display_words(words: list[dict]) -> list[dict]:
     return merged
 
 
+def attach_sentence_breaks(words: list[dict], original_text: str) -> list[dict]:
+    orig_tokens = []
+    for raw in original_text.split():
+        ends_break = bool(re.search(r"[.,!?]$", raw))
+        parts = [p for p in re.split(r"-", raw) if p]
+        for i, part in enumerate(parts):
+            orig_tokens.append(
+                {
+                    "clean": clean_token(part),
+                    "break_after": ends_break and (i == len(parts) - 1),
+                }
+            )
+
+    oi = 0
+    for w in words:
+        w_clean = clean_token(w["text"])
+        w_last = clean_token(w["text"].split("-")[-1])
+        w["break_after"] = bool(re.search(r"[.,!?]$", w["text"]))
+        for look in range(oi, min(oi + 6, len(orig_tokens))):
+            target = orig_tokens[look]["clean"]
+            if target == w_clean or target == w_last:
+                if orig_tokens[look]["break_after"]:
+                    w["break_after"] = True
+                oi = look + 1
+                break
+    return words
+
+
 async def generate_scene_tts(text: str, out_mp3: Path) -> list[dict]:
     tts_text = apply_pronunciation(text)
     kwargs = {"text": tts_text, "voice": VOICE, "rate": VOICE_RATE}
 
     sig_params = inspect.signature(edge_tts.Communicate.__init__).parameters
-    if "pitch" in sig_params:
-        kwargs["pitch"] = VOICE_PITCH
     if "boundary" in sig_params:
         kwargs["boundary"] = "WordBoundary"
 
@@ -169,6 +195,8 @@ async def generate_scene_tts(text: str, out_mp3: Path) -> list[dict]:
         step = dur / max(1, len(raw_words))
         for idx, w in enumerate(raw_words):
             words.append({"text": w, "start": idx * step, "end": (idx + 1) * step})
+
+    words = attach_sentence_breaks(words, text)
     return words
 
 
@@ -192,7 +220,7 @@ def group_scene_words(words: list[dict], max_words: int = 2, max_chars: int = 15
     current_chars = 0
 
     for w in words:
-        w_text = w["text"]
+        w_text = w["text"].rstrip(".,!?")
         added_len = len(w_text) + (1 if current else 0)
         if current and (len(current) >= max_words or current_chars + added_len > max_chars):
             chunks.append(current)
@@ -202,7 +230,7 @@ def group_scene_words(words: list[dict], max_words: int = 2, max_chars: int = 15
         current.append(w)
         current_chars += len(w_text) + (1 if len(current) > 1 else 0)
 
-        if re.search(r"[.,!?]$", w_text):
+        if w.get("break_after") or re.search(r"[.,!?]$", w["text"]):
             chunks.append(current)
             current = []
             current_chars = 0
@@ -257,7 +285,8 @@ def build_ass_subtitles(scenes_words: list[list[dict]], total_duration: float, o
 
             parts = []
             for idx, w in enumerate(group):
-                txt = escape_ass(w["text"].upper())
+                clean_display = w["text"].rstrip(".,")
+                txt = escape_ass(clean_display.upper())
                 if idx == active_idx:
                     parts.append(r"{\c&H0000FFFF&\fscx110\fscy110}" + txt)
                 else:
@@ -337,7 +366,7 @@ async def main() -> None:
                 "-i",
                 str(raw_mp3),
                 "-af",
-                "apad=pad_dur=0.02",
+                "apad=pad_dur=0.04",
                 "-ar",
                 "44100",
                 "-ac",
@@ -352,6 +381,7 @@ async def main() -> None:
                 "text": w["text"],
                 "start": w["start"] + current_offset,
                 "end": w["end"] + current_offset,
+                "break_after": w.get("break_after", False),
             }
             for w in words
         ]
@@ -375,8 +405,16 @@ async def main() -> None:
     ass_path = TMP_DIR / "subtitles.ass"
     build_ass_subtitles(scenes_words, current_offset, ass_path)
 
+    voice_chain = (
+        "highpass=f=80,"
+        "equalizer=f=180:t=q:w=1.2:g=2.5,"
+        "equalizer=f=3200:t=q:w=1.5:g=1.5,"
+        "acompressor=threshold=-18dB:ratio=3:attack=5:release=60,"
+        "loudnorm=I=-14:TP=-1.5:LRA=9"
+    )
+
     extra_inputs = []
-    filter_parts = ["[1:a]volume=1.0[voice]"]
+    filter_parts = [f"[1:a]{voice_chain}[voice]"]
     mix_labels = ["[voice]"]
     input_idx = 2
 
@@ -413,7 +451,7 @@ async def main() -> None:
         )
         final_cmd += ["-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[aout]"]
     else:
-        final_cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+        final_cmd += ["-map", "0:v:0", "-map", "1:a:0", "-af", voice_chain]
 
     final_cmd += [
         "-c:v",
