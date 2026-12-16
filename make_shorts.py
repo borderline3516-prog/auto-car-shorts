@@ -9,8 +9,15 @@ import edge_tts
 
 OUTPUT_VIDEO = "final_shorts.mp4"
 TMP_DIR = Path("tmp_build")
-VOICE = "en-US-AndrewNeural"
-VOICE_RATE = "+8%"
+
+# Birincil ses ve 1006/rate-limit durumunda devreye girecek yedek sesler
+VOICE_CANDIDATES = [
+    "en-US-SteffanNeural",
+    "en-US-EricNeural",
+    "en-US-ChristopherNeural",
+    "en-US-GuyNeural",
+]
+VOICE_RATE = "+10%"
 
 HUD_TITLE = "DODGE VIPER RT/10"
 HUD_SUBTITLE = "8.0L V10  •  400 HP  •  NO ABS"
@@ -27,7 +34,7 @@ PRONUNCIATION_MAP = {
 
 DISPLAY_MERGE_RULES = [
     (["r", "t", "ten"], "RT/10"),
-    (["r-t", "ten"], "RT/10"),
+    (["rt", "ten"], "RT/10"),
     (["v", "ten"], "V10"),
     (["mark", "four"], "MK4"),
     (["g", "t", "r"], "GT-R"),
@@ -103,7 +110,7 @@ def apply_pronunciation(text: str) -> str:
 
 
 def clean_token(word: str) -> str:
-    return re.sub(r"^[^A-Za-z0-9-]+|[^A-Za-z0-9-]+$", "", word).lower()
+    return re.sub(r"[^a-z0-9]", "", word.lower())
 
 
 def trailing_punct(word: str) -> str:
@@ -167,37 +174,67 @@ def attach_sentence_breaks(words: list[dict], original_text: str) -> list[dict]:
     return words
 
 
-async def generate_scene_tts(text: str, out_mp3: Path) -> list[dict]:
+async def generate_scene_tts(text: str, out_mp3: Path, voice: str) -> list[dict]:
     tts_text = apply_pronunciation(text)
-    kwargs = {"text": tts_text, "voice": VOICE, "rate": VOICE_RATE}
-
     sig_params = inspect.signature(edge_tts.Communicate.__init__).parameters
-    if "boundary" in sig_params:
-        kwargs["boundary"] = "WordBoundary"
+    last_err = None
 
-    communicate = edge_tts.Communicate(**kwargs)
-    words = []
+    for attempt in range(1, 4):
+        try:
+            kwargs = {"text": tts_text, "voice": voice, "rate": VOICE_RATE}
+            if "boundary" in sig_params:
+                kwargs["boundary"] = "WordBoundary"
 
-    with open(out_mp3, "wb") as f:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                f.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start = chunk["offset"] / 10_000_000
-                duration = chunk["duration"] / 10_000_000
-                words.append({"text": chunk["text"], "start": start, "end": start + duration})
+            communicate = edge_tts.Communicate(**kwargs)
+            words = []
+            audio_bytes = bytearray()
 
-    words = merge_display_words(words)
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_bytes.extend(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start = chunk["offset"] / 10_000_000
+                    duration = chunk["duration"] / 10_000_000
+                    words.append({"text": chunk["text"], "start": start, "end": start + duration})
 
-    if not words:
-        dur = get_duration(str(out_mp3))
-        raw_words = text.split()
-        step = dur / max(1, len(raw_words))
-        for idx, w in enumerate(raw_words):
-            words.append({"text": w, "start": idx * step, "end": (idx + 1) * step})
+            if not audio_bytes:
+                raise RuntimeError(f"Boş ses döndü ({voice})")
 
-    words = attach_sentence_breaks(words, text)
-    return words
+            out_mp3.write_bytes(audio_bytes)
+            words = merge_display_words(words)
+
+            if not words:
+                dur = get_duration(str(out_mp3))
+                raw_words = text.split()
+                step = dur / max(1, len(raw_words))
+                for idx, w in enumerate(raw_words):
+                    words.append({"text": w, "start": idx * step, "end": (idx + 1) * step})
+
+            return attach_sentence_breaks(words, text)
+        except Exception as err:
+            last_err = err
+            print(f"[Uyarı] {voice} deneme {attempt}/3 başarısız: {err}")
+            await asyncio.sleep(1.5 * attempt)
+
+    raise RuntimeError(f"{voice} 3 denemede de başarısız oldu: {last_err}")
+
+
+async def build_all_tts() -> tuple[str, list[tuple[Path, list[dict]]]]:
+    last_err = None
+    for voice in VOICE_CANDIDATES:
+        print(f"\n=== Ses deneniyor: {voice} ===")
+        results = []
+        try:
+            for idx, scene in enumerate(SCENES, start=1):
+                raw_mp3 = TMP_DIR / f"tts_{idx}.mp3"
+                words = await generate_scene_tts(scene["text"], raw_mp3, voice)
+                results.append((raw_mp3, words))
+                await asyncio.sleep(0.6)
+            return voice, results
+        except Exception as err:
+            last_err = err
+            print(f"[Ses değişiyor] {voice} başarısız oldu, sıradaki sese geçiliyor: {err}")
+    raise RuntimeError(f"Hiçbir ses üretilemedi: {last_err}")
 
 
 def fmt_ass_time(seconds: float) -> str:
@@ -345,20 +382,20 @@ def prepare_scene_video(input_video: str, target_dur: float, out_video: Path) ->
 
 async def main() -> None:
     TMP_DIR.mkdir(parents=True, exist_ok=True)
+    chosen_voice, tts_results = await build_all_tts()
+    print(f"\nKullanılan ses: {chosen_voice}")
+
     scenes_words = []
     video_parts = []
     audio_parts = []
     current_offset = 0.0
 
-    for idx, scene in enumerate(SCENES, start=1):
+    for idx, (scene, (raw_mp3, words)) in enumerate(zip(SCENES, tts_results), start=1):
         video_path = find_asset(scene["pattern"])
-        raw_mp3 = TMP_DIR / f"tts_{idx}.mp3"
         clean_wav = TMP_DIR / f"audio_{idx}.wav"
         clean_mp4 = TMP_DIR / f"video_{idx}.mp4"
 
         print(f"\n--- Sahne {idx} işleniyor: {video_path} ---")
-        words = await generate_scene_tts(scene["text"], raw_mp3)
-
         run_cmd(
             [
                 "ffmpeg",
