@@ -1,5 +1,6 @@
 import re
 import sys
+import difflib
 import subprocess
 from pathlib import Path
 
@@ -16,12 +17,12 @@ SCRIPT_TEXT = (
 
 FPS = 30
 FADE_DUR = 0.18
+VOICE_SPEED = 1.10  # Videoyu ~18-19 sn bandına çeker, sesi bozmaz
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".jfif", ".bmp", ".avif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
 
 
 def clean_stem(p: Path, exts: set[str]) -> str:
-    """1.jpg.jpg veya voice.mp3.mp3 gibi çift uzantıları temizler."""
     name = p.name.lower()
     changed = True
     while changed:
@@ -51,6 +52,52 @@ def find_audio(target_stem: str) -> Path | None:
     return None
 
 
+def find_sfx_files(voice_path: Path, bgm_path: Path | None) -> tuple[Path | None, Path | None]:
+    sfx1 = find_audio("sfx1")
+    sfx2 = find_audio("sfx2")
+
+    excluded = {voice_path.resolve()}
+    if bgm_path:
+        excluded.add(bgm_path.resolve())
+    if sfx1:
+        excluded.add(sfx1.resolve())
+    if sfx2:
+        excluded.add(sfx2.resolve())
+
+    ignored_stems = {"voice", "orta", "en güzeli", "en guzeli", "bgm"}
+    extras: list[Path] = []
+    for d in get_search_dirs():
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
+                res = f.resolve()
+                stem = clean_stem(f, AUDIO_EXTS)
+                if res not in excluded and stem not in ignored_stems:
+                    extras.append(f)
+                    excluded.add(res)
+
+    if not sfx1 and extras:
+        for f in extras:
+            s = clean_stem(f, AUDIO_EXTS)
+            if any(k in s for k in ("sfx1", "egzoz", "egozo", "pat")):
+                sfx1 = f
+                extras.remove(f)
+                break
+        if not sfx1 and extras:
+            sfx1 = extras.pop(0)
+
+    if not sfx2 and extras:
+        for f in extras:
+            s = clean_stem(f, AUDIO_EXTS)
+            if any(k in s for k in ("sfx2", "ses", "iyi", "turbo", "rev")):
+                sfx2 = f
+                extras.remove(f)
+                break
+        if not sfx2 and extras:
+            sfx2 = extras.pop(0)
+
+    return sfx1, sfx2
+
+
 def find_numbered_images() -> list[Path]:
     for d in get_search_dirs():
         all_files = sorted(d.iterdir())
@@ -60,16 +107,14 @@ def find_numbered_images() -> list[Path]:
             def sort_key(p: Path):
                 stem = clean_stem(p, IMAGE_EXTS)
                 nums = re.findall(r"\d+", stem)
-                return (int(nums[0]) if nums else 9999, p.name.lower())
+                # Numarasız ilk dosya (Gemini_Generated_Image.jpeg) -> 0 ile en başa gelir
+                return (int(nums[0]) if nums else 0, p.name.lower())
 
             images.sort(key=sort_key)
-            print("Kullanılacak fotoğraflar:", [img.name for img in images])
+            print("Kullanılacak fotoğraflar (sıralı):", [img.name for img in images])
             return images
 
-    raise FileNotFoundError(
-        "Ne assets/ içinde ne de ana klasörde hiç görsel bulunamadı! "
-        "Fotoğrafları GitHub'a yükleyip Commit changes yaptığından emin ol."
-    )
+    raise FileNotFoundError("assets/ klasöründe hiç görsel bulunamadı!")
 
 
 def get_audio_duration(audio_path: Path) -> float:
@@ -84,12 +129,94 @@ def get_audio_duration(audio_path: Path) -> float:
     return float(out)
 
 
-def get_word_timestamps(audio_path: Path, script_text: str, total_dur: float) -> list[dict]:
+def norm_token(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
+    raw_words = script_text.split()
+    weights = [len(w) + (3 if w[-1] in ".?!" else 1 if w[-1] == "," else 0) for w in raw_words]
+    total_w = sum(weights)
+    usable_dur = max(1.0, total_dur - 0.25)
+    t = 0.08
+    words = []
+    for w, wt in zip(raw_words, weights):
+        dur = usable_dur * (wt / total_w)
+        words.append({"word": w, "start": t, "end": t + dur})
+        t += dur
+    return words
+
+
+def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur: float) -> list[dict]:
+    if not raw_whisper:
+        return fallback_timestamps(script_text, total_dur)
+
+    merged: list[dict] = []
+    for w in raw_whisper:
+        txt = w["word"].strip()
+        if not txt:
+            continue
+        if merged and (txt.startswith("-") or txt.startswith("'") or not norm_token(txt)):
+            merged[-1]["word"] += txt
+            merged[-1]["end"] = max(merged[-1]["end"], w["end"])
+        else:
+            merged.append({"word": txt, "start": w["start"], "end": w["end"]})
+
+    script_words = script_text.split()
+    s_norms = [norm_token(w) for w in script_words]
+    w_norms = [norm_token(w["word"]) for w in merged]
+
+    sm = difflib.SequenceMatcher(None, s_norms, w_norms)
+    aligned: list[dict] = []
+
+    def distribute(words_slice: list[str], t0: float, t1: float) -> None:
+        t0 = max(0.0, t0)
+        t1 = max(t0 + 0.06 * len(words_slice), t1)
+        weights = [max(1, len(norm_token(x))) for x in words_slice]
+        w_sum = sum(weights)
+        cur_t = t0
+        for sw, wt in zip(words_slice, weights):
+            d = (t1 - t0) * (wt / w_sum)
+            aligned.append({"word": sw, "start": cur_t, "end": cur_t + d})
+            cur_t += d
+
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for si, wi in zip(range(i1, i2), range(j1, j2)):
+                aligned.append({
+                    "word": script_words[si],
+                    "start": merged[wi]["start"],
+                    "end": merged[wi]["end"],
+                })
+        elif tag == "replace":
+            t0 = merged[j1]["start"]
+            t1 = merged[j2 - 1]["end"]
+            distribute(script_words[i1:i2], t0, t1)
+        elif tag == "delete":
+            t0 = merged[j1 - 1]["end"] if j1 > 0 else 0.05
+            t1 = merged[j1]["start"] if j1 < len(merged) else max(t0 + 0.25, total_dur - 0.1)
+            distribute(script_words[i1:i2], t0, t1)
+
+    if not aligned:
+        return fallback_timestamps(script_text, total_dur)
+
+    # Zamanların ileri doğru akmasını garanti et
+    for idx in range(1, len(aligned)):
+        if aligned[idx]["start"] < aligned[idx - 1]["start"]:
+            aligned[idx]["start"] = aligned[idx - 1]["end"]
+        if aligned[idx]["end"] <= aligned[idx]["start"]:
+            aligned[idx]["end"] = aligned[idx]["start"] + 0.06
+
+    return aligned
+
+
+def get_word_timestamps(audio_path: Path, script_text: str, raw_dur: float) -> list[dict]:
+    raw_whisper: list[dict] = []
     try:
         try:
             from faster_whisper import WhisperModel
         except ImportError:
-            print("faster-whisper kuruluyor (altyazı senkronu için)...")
+            print("faster-whisper kuruluyor...")
             subprocess.check_call(
                 [sys.executable, "-m", "pip", "install", "-q", "faster-whisper"]
             )
@@ -104,35 +231,27 @@ def get_word_timestamps(audio_path: Path, script_text: str, total_dur: float) ->
             vad_filter=False,
         )
 
-        words = []
         for seg in segments:
             if seg.words:
                 for w in seg.words:
                     txt = w.word.strip()
                     if txt:
-                        words.append({
+                        raw_whisper.append({
                             "word": txt,
                             "start": max(0.0, float(w.start)),
                             "end": max(float(w.start) + 0.06, float(w.end)),
                         })
-
-        if words:
-            print(f"Toplam {len(words)} kelime tam senkronlandı.")
-            return words
     except Exception as e:
         print(f"Whisper uyarısı, yedek zamanlamaya geçiliyor: {e}")
 
-    raw_words = script_text.split()
-    weights = [len(w) + (3 if w[-1] in ".?!" else 1 if w[-1] == "," else 0) for w in raw_words]
-    total_w = sum(weights)
-    usable_dur = max(1.0, total_dur - 0.25)
-    t = 0.08
-    words = []
-    for w, wt in zip(raw_words, weights):
-        dur = usable_dur * (wt / total_w)
-        words.append({"word": w, "start": t, "end": t + dur})
-        t += dur
-    return words
+    aligned = align_script_to_whisper(script_text, raw_whisper, raw_dur)
+
+    for w in aligned:
+        w["start"] /= VOICE_SPEED
+        w["end"] /= VOICE_SPEED
+
+    print(f"Toplam {len(aligned)} kelime birebir senaryo metnine kilitlendi.")
+    return aligned
 
 
 def fmt_ass_time(sec: float) -> str:
@@ -221,14 +340,14 @@ def build_video() -> None:
     if not voice:
         raise FileNotFoundError("voice.mp3 (veya orta.mp3) dosyası bulunamadı!")
 
-    sfx1 = find_audio("sfx1")
-    sfx2 = find_audio("sfx2")
     bgm = find_audio("bgm")
+    sfx1, sfx2 = find_sfx_files(voice, bgm)
 
     print(f"Ses: {voice} | SFX1: {sfx1} | SFX2: {sfx2} | BGM: {bgm}")
 
-    voice_dur = get_audio_duration(voice)
-    target_dur = voice_dur + 0.35
+    raw_voice_dur = get_audio_duration(voice)
+    voice_dur = raw_voice_dur / VOICE_SPEED
+    target_dur = voice_dur + 0.25
     n = len(images)
 
     fade = FADE_DUR if n > 1 else 0.0
@@ -237,9 +356,9 @@ def build_video() -> None:
     clip_dur = frames_per_clip / FPS
     total_video_dur = n * clip_dur - (n - 1) * fade
 
-    print(f"Fotoğraf sayısı: {n} | Ses: {voice_dur:.2f}s | Video: {total_video_dur:.2f}s")
+    print(f"Fotoğraf: {n} | Ham Ses: {raw_voice_dur:.2f}s | Final Video: {total_video_dur:.2f}s")
 
-    words = get_word_timestamps(voice, SCRIPT_TEXT, voice_dur)
+    words = get_word_timestamps(voice, SCRIPT_TEXT, raw_voice_dur)
     generate_ass(words, SUBS_FILE)
 
     cmd = ["ffmpeg", "-y"]
@@ -316,25 +435,34 @@ def build_video() -> None:
 
     audio_labels = ["a_voice"]
     filters.append(
-        f"[{voice_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-        f"volume=1.12,apad=whole_dur={total_video_dur:.3f}[a_voice]"
+        f"[{voice_idx}:a]atempo={VOICE_SPEED:.3f},"
+        f"aformat=sample_rates=44100:channel_layouts=stereo,"
+        f"volume=1.15,apad=whole_dur={total_video_dur:.3f}[a_voice]"
     )
 
     if sfx1_idx is not None:
+        sfx1_dur = min(3.4, get_audio_duration(sfx1))
+        sfx1_fade = min(0.8, sfx1_dur * 0.35)
+        sfx1_st = max(0.0, sfx1_dur - sfx1_fade)
         filters.append(
             f"[{sfx1_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:2.6,asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st=1.7:d=0.9,volume=0.32[a_sfx1]"
+            f"atrim=0:{sfx1_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={sfx1_st:.3f}:d={sfx1_fade:.3f},volume=0.58[a_sfx1]"
         )
         audio_labels.append("a_sfx1")
 
     if sfx2_idx is not None:
-        last_scene_ms = int(max(0.0, (n - 1) * (clip_dur - fade)) * 1000)
+        last_scene_start = max(0.0, (n - 1) * (clip_dur - fade))
+        last_scene_ms = int(last_scene_start * 1000)
+        rem_dur = max(0.8, total_video_dur - last_scene_start)
+        sfx2_dur = min(3.4, rem_dur, get_audio_duration(sfx2))
+        sfx2_fade = min(0.8, sfx2_dur * 0.35)
+        sfx2_st = max(0.15, sfx2_dur - sfx2_fade)
         filters.append(
             f"[{sfx2_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:3.0,asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d=0.15,afade=t=out:st=2.0:d=1.0,"
-            f"adelay={last_scene_ms}|{last_scene_ms},volume=0.32[a_sfx2]"
+            f"atrim=0:{sfx2_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d=0.12,afade=t=out:st={sfx2_st:.3f}:d={sfx2_fade:.3f},"
+            f"adelay={last_scene_ms}|{last_scene_ms},volume=0.58[a_sfx2]"
         )
         audio_labels.append("a_sfx2")
 
