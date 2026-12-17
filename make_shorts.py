@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 ASSETS_DIR = Path("assets")
-OUTPUT_FILE = Path("final_short.mp4")
+OUTPUT_FILE = Path("final_shorts.mp4")
 SUBS_FILE = Path("subtitles.ass")
 
 SCRIPT_TEXT = (
