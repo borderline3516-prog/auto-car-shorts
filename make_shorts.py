@@ -17,8 +17,8 @@ SCRIPT_TEXT = (
 
 FPS = 30
 FADE_DUR = 0.18
-VOICE_SPEED = 1.04   # Adam'ın tok tonunu korur
-VOICE_DELAY = 0.35   # İlk 0.35 sn saf egzoz patlaması, sonra Adam net girer
+VOICE_SPEED = 1.04
+VOICE_DELAY = 0.35
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".jfif", ".bmp", ".avif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
 
@@ -148,7 +148,6 @@ def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
 
 
 def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
-    """Whisper'ın yazıyla çıktığı sayıları (nineteen ninety nine -> 1999 vb.) rakama çevirir."""
     cleaned = []
     for w in raw_whisper:
         tok = norm_token(w["word"])
@@ -170,14 +169,14 @@ def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
     while i < len(cleaned):
         matched = False
         for seq, rep in patterns:
-            L = len(seq)
-            if i + L <= len(cleaned) and tuple(cleaned[i + k]["tok"] for k in range(L)) == seq:
+            seq_len = len(seq)
+            if i + seq_len <= len(cleaned) and tuple(cleaned[i + k]["tok"] for k in range(seq_len)) == seq:
                 out.append({
                     "tok": rep,
                     "start": cleaned[i]["start"],
-                    "end": cleaned[i + L - 1]["end"],
+                    "end": cleaned[i + seq_len - 1]["end"],
                 })
-                i += L
+                i += seq_len
                 matched = True
                 break
         if not matched:
@@ -187,7 +186,6 @@ def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
 
 
 def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur: float) -> list[dict]:
-    """Karakter bazlı monoton hizalama: çift geçen kelimelerde (Nissan/America) kayma yapmaz."""
     if not raw_whisper:
         return fallback_timestamps(script_text, total_dur)
 
@@ -195,7 +193,6 @@ def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur
     if not w_words:
         return fallback_timestamps(script_text, total_dur)
 
-    # Her Whisper karakterine tam zaman aralığı ata (sessizlik uzamasını keserek)
     w_chars: list[tuple[str, float, float]] = []
     for w in w_words:
         tok = w["tok"]
@@ -235,7 +232,6 @@ def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur
         if len(hits) / span_len >= 0.45:
             st = min(h[0] for h in hits)
             en = max(h[1] for h in hits)
-            # Tek kelime 1.2 sn'den uzun görünüyorsa yanlış eşleşmedir -> ara değerle doldur
             if en - st <= 1.2:
                 anchors.append((st, en))
             else:
@@ -246,7 +242,6 @@ def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur
     if not any(anchors):
         return fallback_timestamps(script_text, total_dur)
 
-    # Eksik kalan kelimeleri iki sağlam çıpa arasına orantılı dağıt
     aligned: list[dict] = [{"word": sw, "start": 0.0, "end": 0.0} for sw in script_words]
     i = 0
     n_words = len(script_words)
@@ -272,7 +267,6 @@ def align_script_to_whisper(script_text: str, raw_whisper: list[dict], total_dur
                 cur_t += d
             i = j
 
-    # Monoton akışı garanti altına al
     for idx in range(len(aligned)):
         if idx > 0 and aligned[idx]["start"] < aligned[idx - 1]["start"] + 0.04:
             aligned[idx]["start"] = max(aligned[idx - 1]["end"], aligned[idx - 1]["start"] + 0.06)
@@ -322,7 +316,6 @@ def get_word_timestamps(audio_path: Path, script_text: str, raw_dur: float) -> l
         w["start"] = (w["start"] / VOICE_SPEED) + VOICE_DELAY
         w["end"] = (w["end"] / VOICE_SPEED) + VOICE_DELAY
 
-    # Açılış kancası 00:00'dan itibaren ekranda görünsün (boş kare kalmasın)
     if aligned:
         aligned[0]["start"] = 0.00
 
@@ -368,7 +361,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     for w in words:
         txt = w["word"]
-        # Nefes boşluğu (>0.35s) varsa aynı blokta tutma (donma sıfırlanır)
         pause_gap = (w["start"] - cur[-1]["end"]) if cur else 0.0
         if cur and (pause_gap > 0.35 or len(cur) >= 3 or (cur_len + len(txt) > 19)):
             chunks.append(cur)
@@ -383,7 +375,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if cur:
         chunks.append(cur)
 
-    # Tek kelime yetim kalmasını önle (örn: "WOULD YOU BUY" + "ONE?" -> "WOULD YOU" + "BUY ONE?")
     for idx in range(1, len(chunks)):
         if len(chunks[idx]) == 1 and len(chunks[idx - 1]) == 3:
             prev_last = chunks[idx - 1][-1]
@@ -396,130 +387,4 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines = [header]
     for c_idx, chunk in enumerate(chunks):
         is_last_chunk = c_idx == len(chunks) - 1
-        next_chunk_start = chunks[c_idx + 1][0]["start"] if not is_last_chunk else None
-        for i, active in enumerate(chunk):
-            start = active["start"]
-            if i + 1 < len(chunk):
-                end = max(start + 0.06, chunk[i + 1]["start"])
-            else:
-                if is_last_chunk:
-                    end = min(total_video_dur - 0.05, max(active["end"] + 0.35, start + 0.25))
-                else:
-                    end = active["end"] + 0.10
-                    if next_chunk_start is not None:
-                        end = min(end, max(start + 0.06, next_chunk_start))
-
-            parts = []
-            for j, item in enumerate(chunk):
-                word_up = esc_ass(item["word"].upper())
-                if j == i:
-                    parts.append(
-                        r"{\c&H00FFFF&\fscx108\fscy108}"
-                        + word_up
-                        + r"{\c&HFFFFFF&\fscx100\fscy100}"
-                    )
-                else:
-                    parts.append(word_up)
-            dialogue = " ".join(parts)
-            lines.append(
-                f"Dialogue: 0,{fmt_ass_time(start)},{fmt_ass_time(end)},Default,,0,0,0,,{dialogue}\n"
-            )
-
-    out_path.write_text("".join(lines), encoding="utf-8")
-    print(f"Altyazı oluşturuldu ({len(chunks)} blok): {out_path}")
-
-
-def build_video() -> None:
-    images = find_numbered_images()
-    voice = find_audio("voice") or find_audio("orta")
-    if not voice:
-        raise FileNotFoundError("voice.mp3 (veya orta.mp3) dosyası bulunamadı!")
-
-    bgm = find_audio("bgm")
-    sfx1, sfx2 = find_sfx_files(voice, bgm)
-
-    print(f"Ses: {voice} | SFX1: {sfx1} | SFX2: {sfx2} | BGM: {bgm}")
-
-    raw_voice_dur = get_audio_duration(voice)
-    voice_dur = raw_voice_dur / VOICE_SPEED
-    target_dur = VOICE_DELAY + voice_dur + 0.25
-    n = len(images)
-
-    fade = FADE_DUR if n > 1 else 0.0
-    raw_clip_dur = (target_dur + (n - 1) * fade) / n
-    frames_per_clip = max(30, int(round(raw_clip_dur * FPS)))
-    clip_dur = frames_per_clip / FPS
-    total_video_dur = n * clip_dur - (n - 1) * fade
-
-    print(f"Fotoğraf: {n} | Ham Ses: {raw_voice_dur:.2f}s | Final Video: {total_video_dur:.2f}s")
-
-    words = get_word_timestamps(voice, SCRIPT_TEXT, raw_voice_dur)
-    generate_ass(words, SUBS_FILE, total_video_dur)
-
-    cmd = ["ffmpeg", "-y"]
-    for img in images:
-        cmd += ["-i", str(img)]
-
-    voice_idx = n
-    cmd += ["-i", str(voice)]
-    next_idx = voice_idx + 1
-
-    sfx1_idx = None
-    if sfx1:
-        sfx1_idx = next_idx
-        cmd += ["-i", str(sfx1)]
-        next_idx += 1
-
-    sfx2_mid_idx = None
-    sfx2_end_idx = None
-    if sfx2:
-        if n >= 3:
-            sfx2_mid_idx = next_idx
-            cmd += ["-i", str(sfx2)]
-            next_idx += 1
-        sfx2_end_idx = next_idx
-        cmd += ["-i", str(sfx2)]
-        next_idx += 1
-
-    bgm_idx = None
-    if bgm:
-        bgm_idx = next_idx
-        cmd += ["-stream_loop", "-1", "-i", str(bgm)]
-        next_idx += 1
-
-    filters = []
-    for i in range(n):
-        mode = i % 4
-        if mode == 0:
-            zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
-                f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-            )
-        elif mode == 1:
-            zp = (
-                f"zoompan=z='max(1.0,1.14-0.14*on/{frames_per_clip})'"
-                f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-            )
-        elif mode == 2:
-            zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
-                f":x='(iw-iw/zoom)*(0.25+0.50*on/{frames_per_clip})':y='ih/2-(ih/zoom/2)'"
-            )
-        else:
-            zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
-                f":x='(iw-iw/zoom)*(0.75-0.50*on/{frames_per_clip})':y='ih/2-(ih/zoom/2)'"
-            )
-
-        filters.append(
-            f"[{i}:v]scale=2160:3840:force_original_aspect_ratio=increase,"
-            f"crop=2160:3840,{zp}:d={frames_per_clip}:s=1080x1920:fps={FPS},"
-            f"eq=contrast=1.05:saturation=1.08,vignette=0.52,"
-            f"setsar=1,format=yuv420p,fps={FPS},settb=AVTB,setpts=PTS-STARTPTS[v{i}]"
-        )
-
-    if n == 1:
-        last_v = "v0"
-    else:
-        prev = "v0"
-        for i in range(1, n):
+        next_chunk_start = chunks[c_idx + 1][0]["start"] if not is_last_chunk else
