@@ -1,14 +1,24 @@
+import os
 import re
 import sys
+import json
+import hashlib
 import difflib
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ASSETS_DIR = Path("assets")
+BUILD_CACHE_DIR = Path(".build_cache")
+CONFIG_FILE = Path("script_data.json")
 OUTPUT_FILE = Path("final_shorts.mp4")
 SUBS_FILE = Path("subtitles.ass")
+VOICE_CACHE_HASH = ASSETS_DIR / "voice_cache.sha256"
 
-SCRIPT_TEXT = (
+EXPIRING_DEFAULT_ADAM_ID = "pNInz6obpgDQGcFmaJgB"
+
+DEFAULT_SCRIPT_TEXT = (
     "Why did America ban and crush the Nissan R34 GT-R? "
     "In 1999, Nissan never crash-tested its twin-turbo RB26 beast "
     "for America. "
@@ -18,11 +28,79 @@ SCRIPT_TEXT = (
 )
 
 FPS = 30
-FADE_DUR = 0.18
-VOICE_SPEED = 1.04
-VOICE_DELAY = 0.35
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".jfif", ".bmp", ".avif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+
+DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
+    (("nineteen", "ninety", "nine"), "1999"),
+    (("nineteen", "sixty", "four"), "1964"),
+    (("nineteen", "eighty", "nine"), "1989"),
+    (("twenty", "twenty", "six"), "2026"),
+    (("twenty", "twenty", "seven"), "2027"),
+    (("thirty", "four"), "34"),
+    (("thirty", "three"), "33"),
+    (("thirty", "two"), "32"),
+    (("thirty", "five"), "35"),
+    (("twenty", "six"), "26"),
+    (("twenty", "five"), "25"),
+    (("r", "thirty", "four"), "r34"),
+    (("r", "thirty", "three"), "r33"),
+    (("r", "thirty", "two"), "r32"),
+    (("r", "thirty", "five"), "r35"),
+    (("mk", "four"), "mk4"),
+    (("mk", "five"), "mk5"),
+    (("four", "matic"), "4matic"),
+    (("x", "drive"), "xdrive"),
+    (("v", "twelve"), "v12"),
+    (("v", "ten"), "v10"),
+    (("v", "eight"), "v8"),
+    (("f", "one"), "f1"),
+]
+
+
+def load_config() -> dict:
+    cfg = {
+        "script_text": DEFAULT_SCRIPT_TEXT,
+        "voice_speed": 1.04,
+        "voice_delay": 0.12,
+        "fade_dur": 0.10,
+        "transition": "fade",
+        "end_hold": 0.0,
+        "sfx1_volume": 0.55,
+        "bgm_volume": 0.10,
+        "number_map": {},
+        "elevenlabs": {
+            "enabled": False,
+            "voice_id": EXPIRING_DEFAULT_ADAM_ID,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {
+                "stability": 0.50,
+                "similarity_boost": 0.75,
+            },
+        },
+        "scenes": [],
+        "listen_break": None,
+        "poll": None,
+        "audio": {},
+        "safe_zone": {
+            "margin_l": 60,
+            "margin_r": 192,
+            "sub_margin_v": 480,
+            "badge_margin_v": 305,
+            "poll_y": 820,
+        },
+    }
+    if CONFIG_FILE.exists():
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        for k, v in raw.items():
+            if k in {"elevenlabs", "safe_zone", "audio"} and isinstance(v, dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+        print(f"Konfigürasyon yüklendi: {CONFIG_FILE}")
+    else:
+        print("script_data.json bulunamadı; varsayılan ayarlarla çalışılıyor.")
+    return cfg
 
 
 def clean_stem(p: Path, exts: set[str]) -> str:
@@ -45,6 +123,17 @@ def get_search_dirs() -> list[Path]:
     return dirs
 
 
+def find_file_in_dirs(filename: str) -> Path | None:
+    cand = Path(filename)
+    if cand.is_file():
+        return cand
+    for d in get_search_dirs():
+        p = d / filename
+        if p.is_file():
+            return p
+    return None
+
+
 def find_audio(target_stem: str) -> Path | None:
     target = target_stem.lower()
     for d in get_search_dirs():
@@ -55,11 +144,106 @@ def find_audio(target_stem: str) -> Path | None:
     return None
 
 
+def maybe_generate_voice(cfg: dict, script_text: str) -> Path | None:
+    el = cfg.get("elevenlabs") or {}
+    if not el.get("enabled"):
+        return None
+
+    api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if not api_key:
+        print(
+            "ElevenLabs aktif ama ELEVENLABS_API_KEY bulunamadı; "
+            "mevcut voice.mp3/orta.mp3 aranacak."
+        )
+        return None
+
+    voice_id = (el.get("voice_id") or EXPIRING_DEFAULT_ADAM_ID).strip()
+    if voice_id == EXPIRING_DEFAULT_ADAM_ID:
+        print(
+            "UYARI: Varsayılan Adam ID (pNInz6obpgDQGcFmaJgB) "
+            "31 Aralık 2026'da kapanıyor. Yeni bir Infinity/Library "
+            "voice_id belirleyin."
+        )
+
+    model_id = el.get("model_id") or "eleven_multilingual_v2"
+    voice_settings = el.get("voice_settings") or {
+        "stability": 0.50,
+        "similarity_boost": 0.75,
+    }
+    output_format = el.get("output_format") or "mp3_44100_128"
+
+    payload = {
+        "text": script_text,
+        "model_id": model_id,
+        "voice_settings": voice_settings,
+    }
+    hash_obj = {
+        "voice_id": voice_id,
+        "output_format": output_format,
+        "payload": payload,
+    }
+    req_hash = hashlib.sha256(
+        json.dumps(hash_obj, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    voice_out = ASSETS_DIR / "voice.mp3"
+
+    if voice_out.exists() and VOICE_CACHE_HASH.exists():
+        saved = VOICE_CACHE_HASH.read_text(encoding="utf-8").strip()
+        if saved == req_hash:
+            print("Cache eşleşti: ElevenLabs API çağrısı atlandı (0 kredi).")
+            return voice_out
+
+    url = (
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+        f"?output_format={output_format}"
+    )
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "xi-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        },
+        method="POST",
+    )
+
+    print(
+        f"ElevenLabs ses üretiliyor (model={model_id}, "
+        f"{len(script_text)} karakter)..."
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            audio_bytes = resp.read()
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"ElevenLabs API hatası ({e.code}): {err_body[:400]}"
+        ) from e
+
+    tmp_path = ASSETS_DIR / "voice.mp3.tmp"
+    tmp_path.write_bytes(audio_bytes)
+    tmp_path.replace(voice_out)
+    VOICE_CACHE_HASH.write_text(req_hash, encoding="utf-8")
+    print(f"Ses kaydedildi ve önbelleğe alındı: {voice_out}")
+    return voice_out
+
+
 def find_sfx_files(
-    voice_path: Path, bgm_path: Path | None
+    voice_path: Path, bgm_path: Path | None, cfg_audio: dict
 ) -> tuple[Path | None, Path | None]:
-    sfx1 = find_audio("sfx1")
-    sfx2 = find_audio("sfx2")
+    sfx1 = (
+        find_file_in_dirs(cfg_audio["sfx1"])
+        if cfg_audio.get("sfx1")
+        else find_audio("sfx1")
+    )
+    sfx2 = (
+        find_file_in_dirs(cfg_audio["sfx2"])
+        if cfg_audio.get("sfx2")
+        else find_audio("sfx2")
+    )
 
     excluded = {voice_path.resolve()}
     if bgm_path:
@@ -103,27 +287,121 @@ def find_sfx_files(
     return sfx1, sfx2
 
 
+def image_sort_key(p: Path) -> tuple[int, str]:
+    stem = clean_stem(p, IMAGE_EXTS)
+    lead = re.match(r"^(\d+)", stem)
+    if lead:
+        return (int(lead.group(1)), p.name.lower())
+    trail = re.search(r"(\d+)$", stem)
+    if trail:
+        val = int(trail.group(1))
+        if val < 1000:
+            return (val, p.name.lower())
+    return (0, p.name.lower())
+
+
 def find_numbered_images() -> list[Path]:
     for d in get_search_dirs():
         all_files = sorted(d.iterdir())
-        names = [f.name for f in all_files if f.is_file()]
-        print(f"[{d}] içindeki dosyalar:", names)
         images = [
             f for f in all_files
             if f.is_file() and f.suffix.lower() in IMAGE_EXTS
         ]
         if images:
-            def sort_key(p: Path):
-                stem = clean_stem(p, IMAGE_EXTS)
-                nums = re.findall(r"\d+", stem)
-                first_num = int(nums[0]) if nums else 0
-                return (first_num, p.name.lower())
-
-            images.sort(key=sort_key)
+            images.sort(key=image_sort_key)
             print("Kullanılacak fotoğraflar:", [img.name for img in images])
             return images
-
     raise FileNotFoundError("assets/ klasöründe hiç görsel bulunamadı!")
+
+
+def build_collage_image(paths: list[Path], out_path: Path) -> Path:
+    if len(paths) < 2 or len(paths) > 4:
+        raise ValueError("Kolaj sahnesi 2–4 fotoğraf alabilir.")
+    BUILD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    k = len(paths)
+    band_h = 3840 // k
+    cmd = ["ffmpeg", "-y"]
+    for p in paths:
+        cmd += ["-i", str(p)]
+
+    f_parts = []
+    labels = []
+    for i in range(k):
+        h = band_h if i < k - 1 else (3840 - band_h * (k - 1))
+        f_parts.append(
+            f"[{i}:v]scale=2160:{h}:force_original_aspect_ratio=increase,"
+            f"crop=2160:{h},setsar=1[c{i}]"
+        )
+        labels.append(f"[c{i}]")
+
+    dividers = "".join(
+        f",drawbox=x=0:y={band_h * j - 5}:w=2160:h=10:"
+        "color=yellow@0.95:t=fill"
+        for j in range(1, k)
+    )
+    f_parts.append(
+        f"{''.join(labels)}vstack=inputs={k}{dividers}[out]"
+    )
+
+    cmd += [
+        "-filter_complex", ";".join(f_parts),
+        "-map", "[out]",
+        "-frames:v", "1",
+        str(out_path),
+    ]
+    subprocess.run(cmd, check=True)
+    return out_path
+
+
+def resolve_scenes(cfg: dict) -> list[dict]:
+    cfg_scenes = cfg.get("scenes") or []
+    default_tr = cfg.get("transition") or "fade"
+
+    if not cfg_scenes:
+        imgs = find_numbered_images()
+        return [
+            {
+                "path": img,
+                "weight": 1.0,
+                "motion": None,
+                "badge": None,
+                "transition": default_tr,
+            }
+            for img in imgs
+        ]
+
+    resolved = []
+    for idx, item in enumerate(cfg_scenes):
+        if item.get("collage"):
+            c_paths = []
+            for cname in item["collage"]:
+                found = find_file_in_dirs(cname)
+                if not found:
+                    raise FileNotFoundError(f"Kolaj görseli bulunamadı: {cname}")
+                c_paths.append(found)
+            out_img = BUILD_CACHE_DIR / f"collage_{idx}.png"
+            build_collage_image(c_paths, out_img)
+            img_path = out_img
+        else:
+            fname = item.get("image")
+            if not fname:
+                raise ValueError(f"Sahne {idx} içinde image veya collage yok.")
+            found = find_file_in_dirs(fname)
+            if not found:
+                raise FileNotFoundError(f"Görsel bulunamadı: {fname}")
+            img_path = found
+
+        resolved.append({
+            "path": img_path,
+            "weight": max(0.2, float(item.get("weight", 1.0))),
+            "motion": item.get("motion"),
+            "badge": item.get("badge"),
+            "transition": item.get("transition") or default_tr,
+        })
+
+    print(f"Sahne planı hazır ({len(resolved)} sahne).")
+    return resolved
 
 
 def get_audio_duration(audio_path: Path) -> float:
@@ -146,9 +424,11 @@ def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
     raw_words = script_text.split()
     weights = []
     for w in raw_words:
-        bonus = 3 if w[-1] in ".?!" else (1 if w[-1] == "," else 0)
+        clean_end = w.rstrip("\"'”’)")
+        last = clean_end[-1] if clean_end else ""
+        bonus = 3 if last in ".?!" else (1 if last == "," else 0)
         weights.append(len(w) + bonus)
-    total_w = sum(weights)
+    total_w = sum(weights) or 1
     usable_dur = max(1.0, total_dur - 0.20)
     t = 0.05
     words = []
@@ -159,7 +439,9 @@ def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
     return words
 
 
-def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
+def normalize_whisper_words(
+    raw_whisper: list[dict], extra_map: dict
+) -> list[dict]:
     cleaned = []
     for w in raw_whisper:
         tok = norm_token(w["word"])
@@ -170,12 +452,14 @@ def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
                 "end": float(w["end"]),
             })
 
-    patterns = [
-        (("nineteen", "ninety", "nine"), "1999"),
-        (("thirty", "four"), "34"),
-        (("twenty", "six"), "26"),
-        (("twenty", "five"), "25"),
-    ]
+    patterns = list(DEFAULT_NUMBER_PATTERNS)
+    for phrase, replacement in extra_map.items():
+        seq = tuple(norm_token(x) for x in phrase.split() if norm_token(x))
+        rep = norm_token(str(replacement))
+        if seq and rep:
+            patterns.append((seq, rep))
+    patterns.sort(key=lambda p: len(p[0]), reverse=True)
+
     out = []
     i = 0
     while i < len(cleaned):
@@ -202,12 +486,15 @@ def normalize_whisper_words(raw_whisper: list[dict]) -> list[dict]:
 
 
 def align_script_to_whisper(
-    script_text: str, raw_whisper: list[dict], total_dur: float
+    script_text: str,
+    raw_whisper: list[dict],
+    total_dur: float,
+    extra_map: dict,
 ) -> list[dict]:
     if not raw_whisper:
         return fallback_timestamps(script_text, total_dur)
 
-    w_words = normalize_whisper_words(raw_whisper)
+    w_words = normalize_whisper_words(raw_whisper, extra_map)
     if not w_words:
         return fallback_timestamps(script_text, total_dur)
 
@@ -225,7 +512,6 @@ def align_script_to_whisper(
             w_chars.append((ch, cs, ce))
 
     w_str = "".join(ch for ch, _, _ in w_chars)
-
     script_words = script_text.split()
     s_parts: list[str] = []
     word_spans: list[tuple[int, int]] = []
@@ -250,10 +536,7 @@ def align_script_to_whisper(
         if len(hits) / span_len >= 0.45:
             st = min(h[0] for h in hits)
             en = max(h[1] for h in hits)
-            if en - st <= 1.2:
-                anchors.append((st, en))
-            else:
-                anchors.append(None)
+            anchors.append((st, en) if en - st <= 1.2 else None)
         else:
             anchors.append(None)
 
@@ -274,10 +557,11 @@ def align_script_to_whisper(
             while j < n_words and anchors[j] is None:
                 j += 1
             t0 = aligned[i - 1]["end"] if i > 0 else 0.02
-            if j < n_words:
-                t1 = anchors[j][0]
-            else:
-                t1 = max(t0 + 0.25 * (j - i), total_dur - 0.1)
+            t1 = (
+                anchors[j][0]
+                if j < n_words
+                else max(t0 + 0.25 * (j - i), total_dur - 0.1)
+            )
             if t1 <= t0 + 0.06 * (j - i):
                 t1 = t0 + 0.12 * (j - i)
             weights = [
@@ -305,8 +589,8 @@ def align_script_to_whisper(
     return aligned
 
 
-def get_word_timestamps(
-    audio_path: Path, script_text: str, raw_dur: float
+def get_raw_word_timestamps(
+    audio_path: Path, script_text: str, raw_dur: float, extra_map: dict
 ) -> list[dict]:
     raw_whisper: list[dict] = []
     try:
@@ -327,7 +611,6 @@ def get_word_timestamps(
             initial_prompt=script_text,
             vad_filter=False,
         )
-
         for seg in segments:
             if seg.words:
                 for w in seg.words:
@@ -343,21 +626,56 @@ def get_word_timestamps(
     except Exception as e:
         print(f"Whisper uyarısı, yedek zamanlamaya geçiliyor: {e}")
 
-    aligned = align_script_to_whisper(script_text, raw_whisper, raw_dur)
+    return align_script_to_whisper(script_text, raw_whisper, raw_dur, extra_map)
 
-    for w in aligned:
-        w["start"] = (w["start"] / VOICE_SPEED) + VOICE_DELAY
-        w["end"] = (w["end"] / VOICE_SPEED) + VOICE_DELAY
 
-    if aligned:
-        aligned[0]["start"] = 0.00
+def resolve_listen_break(
+    cfg_lb: dict | None,
+    aligned_raw: list[dict],
+    raw_voice_dur: float,
+    voice_speed: float,
+    voice_delay: float,
+) -> dict | None:
+    if not cfg_lb:
+        return None
+    sfx_name = cfg_lb.get("sfx")
+    sfx_path = find_file_in_dirs(sfx_name) if sfx_name else None
+    if not sfx_path:
+        print(f"Listen molası SFX bulunamadı ({sfx_name}); mola atlanıyor.")
+        return None
 
-    preview = [
-        (w["word"], round(w["start"], 2), round(w["end"], 2))
-        for w in aligned
-    ]
-    print("Senkronlanan kelimeler:", preview)
-    return aligned
+    target = cfg_lb.get("after_word")
+    idx = None
+    if isinstance(target, int) and 0 <= target < len(aligned_raw):
+        idx = target
+    elif isinstance(target, str):
+        t_norm = norm_token(target)
+        for i, item in enumerate(aligned_raw):
+            if norm_token(item["word"]) == t_norm:
+                idx = i
+                break
+
+    if idx is None:
+        print(f"Listen molası kelimesi bulunamadı ({target}); atlanıyor.")
+        return None
+
+    pause_dur = max(0.5, float(cfg_lb.get("duration", 2.0)))
+    raw_split = min(raw_voice_dur, aligned_raw[idx]["end"] + 0.04)
+    is_mid = 0.15 < raw_split < raw_voice_dur - 0.12
+    split_out = raw_split / voice_speed if is_mid else raw_voice_dur / voice_speed
+    pause_start = voice_delay + split_out
+    pause_end = pause_start + pause_dur
+
+    return {
+        "after_idx": idx,
+        "is_mid": is_mid,
+        "split_out": split_out,
+        "pause_dur": pause_dur,
+        "pause_start": pause_start,
+        "pause_end": pause_end,
+        "sfx_path": sfx_path,
+        "label": str(cfg_lb.get("label") or "LISTEN."),
+    }
 
 
 def fmt_ass_time(sec: float) -> str:
@@ -375,8 +693,21 @@ def esc_ass(text: str) -> str:
 
 
 def generate_ass(
-    words: list[dict], out_path: Path, total_video_dur: float
+    words: list[dict],
+    scenes_meta: list[dict],
+    total_video_dur: float,
+    out_path: Path,
+    safe_zone: dict,
+    listen_info: dict | None,
+    poll_cfg: dict | None,
 ) -> None:
+    ml = int(safe_zone.get("margin_l", 60))
+    mr = int(safe_zone.get("margin_r", 192))
+    sub_mv = int(safe_zone.get("sub_margin_v", 480))
+    badge_mv = int(safe_zone.get("badge_margin_v", 305))
+    poll_y = int(safe_zone.get("poll_y", 820))
+    center_x = (ml + (1080 - mr)) // 2
+
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -390,9 +721,18 @@ def generate_ass(
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, "
         "MarginV, Encoding\n"
-        "Style: Default,DejaVu Sans,78,&H00FFFFFF,&H0000FFFF,"
-        "&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,7,3,2,50,50,"
-        "370,1\n\n"
+        f"Style: Default,DejaVu Sans,74,&H00FFFFFF,&H0000FFFF,"
+        f"&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,7,3,2,{ml},{mr},"
+        f"{sub_mv},1\n"
+        f"Style: Badge,DejaVu Sans,46,&H0000FFFF,&H00FFFFFF,"
+        f"&H99000000,&H99000000,-1,0,0,0,100,100,2,0,3,14,0,8,{ml},{mr},"
+        f"{badge_mv},1\n"
+        f"Style: Listen,DejaVu Sans,108,&H0000FFFF,&H00FFFFFF,"
+        f"&H00000000,&H90000000,-1,0,0,0,100,100,3,0,1,10,4,5,{ml},{mr},"
+        "0,1\n"
+        f"Style: Poll,DejaVu Sans,54,&H00FFFFFF,&H0000FFFF,"
+        f"&HCC000000,&HCC000000,-1,0,0,0,100,100,1,0,3,22,0,5,{ml},{mr},"
+        "0,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
         "MarginV, Effect, Text\n"
@@ -412,7 +752,8 @@ def generate_ass(
             cur_len = 0
         cur.append(w)
         cur_len += len(txt) + 1
-        if txt[-1] in ".?!,":
+        end_ch = txt.rstrip("\"'”’)")[-1:] if txt.rstrip("\"'”’)") else ""
+        if end_ch in ".?!,":
             chunks.append(cur)
             cur = []
             cur_len = 0
@@ -424,17 +765,16 @@ def generate_ass(
             prev_last = chunks[idx - 1][-1]
             cur_first = chunks[idx][0]
             gap = cur_first["start"] - prev_last["end"]
-            if prev_last["word"][-1] not in ".?!," and gap <= 0.35:
+            prev_end = prev_last["word"].rstrip("\"'”’)")[-1:]
+            if prev_end not in ".?!," and gap <= 0.35:
                 moved = chunks[idx - 1].pop()
                 chunks[idx].insert(0, moved)
 
     lines = [header]
+
     for c_idx, chunk in enumerate(chunks):
         is_last_chunk = c_idx == len(chunks) - 1
-        if not is_last_chunk:
-            next_chunk_start = chunks[c_idx + 1][0]["start"]
-        else:
-            next_chunk_start = None
+        next_chunk_start = None if is_last_chunk else chunks[c_idx + 1][0]["start"]
 
         for i, active in enumerate(chunk):
             start = active["start"]
@@ -459,48 +799,164 @@ def generate_ass(
                 else:
                     parts.append(word_up)
             dialogue = " ".join(parts)
-            t_start = fmt_ass_time(start)
-            t_end = fmt_ass_time(end)
             lines.append(
-                f"Dialogue: 0,{t_start},{t_end},Default,,0,0,0,,{dialogue}\n"
+                f"Dialogue: 0,{fmt_ass_time(start)},{fmt_ass_time(end)},"
+                f"Default,,0,0,0,,{dialogue}\n"
             )
 
+    # Üst bölüm rozetleri (ardışık aynı rozetleri birleştirir)
+    merged_badges: list[tuple[str, float, float]] = []
+    for sm in scenes_meta:
+        badge = sm.get("badge")
+        if not badge:
+            continue
+        b_txt = esc_ass(str(badge).upper())
+        if merged_badges and merged_badges[-1][0] == b_txt:
+            prev_t, prev_s, _ = merged_badges[-1]
+            merged_badges[-1] = (prev_t, prev_s, sm["end"])
+        else:
+            merged_badges.append((b_txt, sm["start"], sm["end"]))
+
+    for b_txt, bs, be in merged_badges:
+        lines.append(
+            f"Dialogue: 1,{fmt_ass_time(bs)},{fmt_ass_time(be)},"
+            f"Badge,,0,0,0,,{b_txt}\n"
+        )
+
+    # "Listen." saf egzoz molası etiketi
+    if listen_info:
+        l_txt = esc_ass(listen_info["label"].upper())
+        lines.append(
+            f"Dialogue: 2,{fmt_ass_time(listen_info['pause_start'])},"
+            f"{fmt_ass_time(listen_info['pause_end'])},Listen,,0,0,0,,"
+            rf"{{\pos({center_x},960)}}{l_txt}" + "\n"
+        )
+
+    # Final A / B / C yorum kartı (ASCII/metin — emoji kullanmayın)
+    if poll_cfg and poll_cfg.get("options"):
+        p_dur = max(1.0, float(poll_cfg.get("duration", 2.4)))
+        p_start = max(0.0, total_video_dur - p_dur)
+        p_title = esc_ass(str(poll_cfg.get("title", "COMMENT ONE")).upper())
+        p_opts = [esc_ass(str(o).upper()) for o in poll_cfg["options"]]
+        p_body = r"\N".join([p_title] + p_opts)
+        lines.append(
+            f"Dialogue: 2,{fmt_ass_time(p_start)},"
+            f"{fmt_ass_time(total_video_dur - 0.03)},Poll,,0,0,0,,"
+            rf"{{\pos({center_x},{poll_y})}}{p_body}" + "\n"
+        )
+
     out_path.write_text("".join(lines), encoding="utf-8")
-    print(f"Altyazı oluşturuldu ({len(chunks)} blok): {out_path}")
+    print(f"Altyazı + katmanlar oluşturuldu ({len(chunks)} blok): {out_path}")
 
 
 def build_video() -> None:
-    images = find_numbered_images()
-    voice = find_audio("voice") or find_audio("orta")
+    cfg = load_config()
+    script_text = (cfg.get("script_text") or DEFAULT_SCRIPT_TEXT).strip()
+    voice_speed = float(cfg.get("voice_speed", 1.04))
+    voice_delay = float(cfg.get("voice_delay", 0.12))
+    fade_dur = float(cfg.get("fade_dur", 0.10))
+    poll_cfg = cfg.get("poll")
+    end_hold = float(cfg.get("end_hold", 1.2 if poll_cfg else 0.0))
+    cfg_audio = cfg.get("audio") or {}
+
+    scenes = resolve_scenes(cfg)
+    gen_voice = maybe_generate_voice(cfg, script_text)
+    voice = gen_voice or find_audio("voice") or find_audio("orta")
     if not voice:
         raise FileNotFoundError("voice.mp3 (veya orta.mp3) bulunamadı!")
 
-    bgm = find_audio("bgm")
-    sfx1, sfx2 = find_sfx_files(voice, bgm)
-    print(f"Ses: {voice} | SFX1: {sfx1} | SFX2: {sfx2} | BGM: {bgm}")
+    bgm = (
+        find_file_in_dirs(cfg_audio["bgm"])
+        if cfg_audio.get("bgm")
+        else find_audio("bgm")
+    )
+    sfx1, sfx2 = find_sfx_files(voice, bgm, cfg_audio)
 
     raw_voice_dur = get_audio_duration(voice)
-    voice_dur = raw_voice_dur / VOICE_SPEED
-    target_dur = VOICE_DELAY + voice_dur + 0.25
-    n = len(images)
-
-    fade = FADE_DUR if n > 1 else 0.0
-    raw_clip_dur = (target_dur + (n - 1) * fade) / n
-    frames_per_clip = max(30, int(round(raw_clip_dur * FPS)))
-    clip_dur = frames_per_clip / FPS
-    total_video_dur = n * clip_dur - (n - 1) * fade
+    voice_dur = raw_voice_dur / voice_speed
+    aligned_raw = get_raw_word_timestamps(
+        voice, script_text, raw_voice_dur, cfg.get("number_map") or {}
+    )
+    listen_info = resolve_listen_break(
+        cfg.get("listen_break"),
+        aligned_raw,
+        raw_voice_dur,
+        voice_speed,
+        voice_delay,
+    )
+    pause_dur = listen_info["pause_dur"] if listen_info else 0.0
 
     print(
-        f"Fotoğraf: {n} | Ham Ses: {raw_voice_dur:.2f}s | "
-        f"Final Video: {total_video_dur:.2f}s"
+        f"Ses: {voice} | SFX1: {sfx1} | SFX2: {sfx2} | "
+        f"BGM: {bgm} | Listen: {bool(listen_info)}"
     )
 
-    words = get_word_timestamps(voice, SCRIPT_TEXT, raw_voice_dur)
-    generate_ass(words, SUBS_FILE, total_video_dur)
+    n = len(scenes)
+    fade = fade_dur if n > 1 else 0.0
+    target_dur = voice_delay + voice_dur + pause_dur + end_hold + 0.25
+
+    total_weight = sum(s["weight"] for s in scenes)
+    clip_frames: list[int] = []
+    clip_durs: list[float] = []
+    for s in scenes:
+        raw_d = (target_dur + (n - 1) * fade) * (s["weight"] / total_weight)
+        fr = max(15, int(round(raw_d * FPS)))
+        clip_frames.append(fr)
+        clip_durs.append(fr / FPS)
+
+    scene_starts: list[float] = [0.0]
+    join_durs: list[float] = []
+    cum_end = clip_durs[0]
+    for i in range(1, n):
+        tr_d = min(fade, clip_durs[i - 1] * 0.45, clip_durs[i] * 0.45)
+        offset = max(0.05, cum_end - tr_d)
+        join_durs.append(tr_d)
+        scene_starts.append(offset)
+        cum_end = offset + clip_durs[i]
+
+    total_video_dur = cum_end
+    scenes_meta = []
+    for i, s in enumerate(scenes):
+        s_end = scene_starts[i + 1] if i + 1 < n else total_video_dur
+        scenes_meta.append({
+            "start": scene_starts[i],
+            "end": s_end,
+            "badge": s["badge"],
+        })
+
+    print(
+        f"Sahne: {n} | Ham Ses: {raw_voice_dur:.2f}s | "
+        f"Mola: {pause_dur:.2f}s | Final Video: {total_video_dur:.2f}s"
+    )
+
+    words_out: list[dict] = []
+    for i, w in enumerate(aligned_raw):
+        shift = (
+            pause_dur
+            if (listen_info and listen_info["is_mid"] and i > listen_info["after_idx"])
+            else 0.0
+        )
+        words_out.append({
+            "word": w["word"],
+            "start": (w["start"] / voice_speed) + voice_delay + shift,
+            "end": (w["end"] / voice_speed) + voice_delay + shift,
+        })
+    if words_out:
+        words_out[0]["start"] = 0.00
+
+    generate_ass(
+        words_out,
+        scenes_meta,
+        total_video_dur,
+        SUBS_FILE,
+        cfg["safe_zone"],
+        listen_info,
+        poll_cfg,
+    )
 
     cmd = ["ffmpeg", "-y"]
-    for img in images:
-        cmd += ["-i", str(img)]
+    for s in scenes:
+        cmd += ["-i", str(s["path"])]
 
     voice_idx = n
     cmd += ["-i", str(voice)]
@@ -512,16 +968,26 @@ def build_video() -> None:
         cmd += ["-i", str(sfx1)]
         next_idx += 1
 
+    listen_idx = None
+    if listen_info:
+        listen_idx = next_idx
+        cmd += ["-i", str(listen_info["sfx_path"])]
+        next_idx += 1
+
     sfx2_mid_idx = None
     sfx2_end_idx = None
     if sfx2:
-        if n >= 3:
+        if n >= 3 and not listen_info:
             sfx2_mid_idx = next_idx
             cmd += ["-i", str(sfx2)]
             next_idx += 1
-        sfx2_end_idx = next_idx
-        cmd += ["-i", str(sfx2)]
-        next_idx += 1
+        near_end_break = (
+            listen_info and (total_video_dur - listen_info["pause_end"] < 2.0)
+        )
+        if not near_end_break:
+            sfx2_end_idx = next_idx
+            cmd += ["-i", str(sfx2)]
+            next_idx += 1
 
     bgm_idx = None
     if bgm:
@@ -530,34 +996,38 @@ def build_video() -> None:
         next_idx += 1
 
     filters = []
-    for i in range(n):
-        mode = i % 4
-        if mode == 0:
+    for i, s in enumerate(scenes):
+        fr = clip_frames[i]
+        motion = s.get("motion")
+        if not motion:
+            motion = ["zoom_in", "zoom_out", "pan_right", "pan_left"][i % 4]
+
+        if motion == "zoom_out":
             zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
+                f"zoompan=z='max(1.0,1.14-0.14*on/{fr})'"
                 ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             )
-        elif mode == 1:
+        elif motion == "pan_right":
             zp = (
-                f"zoompan=z='max(1.0,1.14-0.14*on/{frames_per_clip})'"
-                ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
+                f":x='(iw-iw/zoom)*(0.25+0.50*on/{fr})'"
+                ":y='ih/2-(ih/zoom/2)'"
             )
-        elif mode == 2:
+        elif motion == "pan_left":
             zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
-                f":x='(iw-iw/zoom)*(0.25+0.50*on/{frames_per_clip})'"
+                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
+                f":x='(iw-iw/zoom)*(0.75-0.50*on/{fr})'"
                 ":y='ih/2-(ih/zoom/2)'"
             )
         else:
             zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{frames_per_clip})'"
-                f":x='(iw-iw/zoom)*(0.75-0.50*on/{frames_per_clip})'"
-                ":y='ih/2-(ih/zoom/2)'"
+                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
+                ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             )
 
         filters.append(
             f"[{i}:v]scale=2160:3840:force_original_aspect_ratio=increase,"
-            f"crop=2160:3840,{zp}:d={frames_per_clip}:s=1080x1920:fps={FPS},"
+            f"crop=2160:3840,{zp}:d={fr}:s=1080x1920:fps={FPS},"
             "eq=contrast=1.05:saturation=1.08,vignette=0.52,"
             f"setsar=1,format=yuv420p,fps={FPS},settb=AVTB,"
             f"setpts=PTS-STARTPTS[v{i}]"
@@ -568,91 +1038,143 @@ def build_video() -> None:
     else:
         prev = "v0"
         for i in range(1, n):
-            offset = i * (clip_dur - fade)
+            tr_name = scenes[i]["transition"]
+            tr_d = join_durs[i - 1]
+            offset = scene_starts[i]
             out_lbl = f"xf{i}"
             filters.append(
-                f"[{prev}][v{i}]xfade=transition=fade:"
-                f"duration={fade:.3f}:offset={offset:.3f}[{out_lbl}]"
+                f"[{prev}][v{i}]xfade=transition={tr_name}:"
+                f"duration={tr_d:.3f}:offset={offset:.3f}[{out_lbl}]"
             )
             prev = out_lbl
         last_v = prev
 
     filters.append(f"[{last_v}]ass={SUBS_FILE.name}[vout]")
 
-    voice_delay_ms = int(round(VOICE_DELAY * 1000))
+    voice_delay_ms = int(round(voice_delay * 1000))
     audio_labels = ["a_voice"]
-    filters.append(
-        f"[{voice_idx}:a]atempo={VOICE_SPEED:.3f},"
-        "aformat=sample_rates=44100:channel_layouts=stereo,"
-        f"adelay={voice_delay_ms}|{voice_delay_ms},"
-        f"volume=1.18,apad=whole_dur={total_video_dur:.3f}[a_voice]"
-    )
+    if listen_info and listen_info["is_mid"]:
+        split_out = listen_info["split_out"]
+        p1_fade_st = max(0.0, split_out - 0.02)
+        p2_delay_ms = int(round(listen_info["pause_end"] * 1000))
+        filters.append(
+            f"[{voice_idx}:a]atempo={voice_speed:.3f},"
+            "aformat=sample_rates=44100:channel_layouts=stereo,"
+            "asplit=2[vp1_raw][vp2_raw]"
+        )
+        filters.append(
+            f"[vp1_raw]atrim=0:{split_out:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={p1_fade_st:.3f}:d=0.02,"
+            f"adelay={voice_delay_ms}|{voice_delay_ms}[vp1]"
+        )
+        filters.append(
+            f"[vp2_raw]atrim=start={split_out:.3f},asetpts=PTS-STARTPTS,"
+            "afade=t=in:st=0:d=0.02,"
+            f"adelay={p2_delay_ms}|{p2_delay_ms}[vp2]"
+        )
+        filters.append(
+            "[vp1][vp2]amix=inputs=2:duration=longest:"
+            "dropout_transition=0:normalize=0,"
+            f"volume=1.18,apad=whole_dur={total_video_dur:.3f}[a_voice]"
+        )
+    else:
+        filters.append(
+            f"[{voice_idx}:a]atempo={voice_speed:.3f},"
+            "aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"adelay={voice_delay_ms}|{voice_delay_ms},"
+            f"volume=1.18,apad=whole_dur={total_video_dur:.3f}[a_voice]"
+        )
 
     if sfx1_idx is not None:
-        sfx1_dur = min(2.6, get_audio_duration(sfx1))
-        sfx1_st = min(0.45, max(0.10, sfx1_dur * 0.25))
-        sfx1_fade = max(0.4, sfx1_dur - sfx1_st)
+        sfx1_dur = min(2.2, get_audio_duration(sfx1))
+        sfx1_st = min(0.35, sfx1_dur * 0.25)
+        sfx1_fade = max(0.05, sfx1_dur - sfx1_st)
+        sfx1_vol = float(cfg.get("sfx1_volume", 0.55))
         filters.append(
             f"[{sfx1_idx}:a]"
             "aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:{sfx1_dur:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=out:st={sfx1_st:.3f}:d={sfx1_fade:.3f}:curve=exp,"
-            "volume=0.78[a_sfx1]"
+            f"volume={sfx1_vol:.2f}[a_sfx1]"
         )
         audio_labels.append("a_sfx1")
 
+    if listen_idx is not None and listen_info:
+        l_ms = int(round(listen_info["pause_start"] * 1000))
+        l_dur = min(
+            listen_info["pause_dur"],
+            get_audio_duration(listen_info["sfx_path"]),
+        )
+        l_fo_d = min(0.25, l_dur * 0.25)
+        l_fo_st = max(0.0, l_dur - l_fo_d)
+        filters.append(
+            f"[{listen_idx}:a]"
+            "aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"atrim=0:{l_dur:.3f},asetpts=PTS-STARTPTS,"
+            "afade=t=in:st=0:d=0.04,"
+            f"afade=t=out:st={l_fo_st:.3f}:d={l_fo_d:.3f},"
+            f"adelay={l_ms}|{l_ms},volume=0.95[a_listen]"
+        )
+        audio_labels.append("a_listen")
+
     if sfx2_mid_idx is not None:
-        scene2_start = max(0.0, clip_dur - fade)
-        scene2_ms = int(round(scene2_start * 1000))
+        s2_start = scene_starts[1] if n >= 2 else 0.0
+        s2_ms = int(round(s2_start * 1000))
         mid_dur = min(2.0, get_audio_duration(sfx2))
         mid_fade = min(1.0, mid_dur * 0.55)
-        mid_st = max(0.15, mid_dur - mid_fade)
+        mid_st = max(0.05, mid_dur - mid_fade)
         filters.append(
             f"[{sfx2_mid_idx}:a]"
             "aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:{mid_dur:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.15,"
+            "afade=t=in:st=0:d=0.10,"
             f"afade=t=out:st={mid_st:.3f}:d={mid_fade:.3f}:curve=exp,"
-            f"adelay={scene2_ms}|{scene2_ms},volume=0.38[a_sfx2_mid]"
+            f"adelay={s2_ms}|{s2_ms},volume=0.35[a_sfx2_mid]"
         )
         audio_labels.append("a_sfx2_mid")
 
     if sfx2_end_idx is not None:
-        last_scene_start = max(0.0, (n - 1) * (clip_dur - fade))
-        last_scene_ms = int(round(last_scene_start * 1000))
-        rem_dur = max(0.8, total_video_dur - last_scene_start)
+        last_start = scene_starts[-1]
+        last_ms = int(round(last_start * 1000))
+        rem_dur = max(0.8, total_video_dur - last_start)
         end_dur = min(3.5, rem_dur, get_audio_duration(sfx2))
         end_fade = min(0.9, end_dur * 0.35)
-        end_st = max(0.15, end_dur - end_fade)
+        end_st = max(0.05, end_dur - end_fade)
         filters.append(
             f"[{sfx2_end_idx}:a]"
             "aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:{end_dur:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.12,"
+            "afade=t=in:st=0:d=0.10,"
             f"afade=t=out:st={end_st:.3f}:d={end_fade:.3f},"
-            f"adelay={last_scene_ms}|{last_scene_ms},volume=0.68[a_sfx2_end]"
+            f"adelay={last_ms}|{last_ms},volume=0.62[a_sfx2_end]"
         )
         audio_labels.append("a_sfx2_end")
 
     if bgm_idx is not None:
-        fade_out_start = max(0.0, total_video_dur - 1.2)
+        fo_start = max(0.0, total_video_dur - 1.2)
+        bgm_vol = float(cfg.get("bgm_volume", 0.10))
+        duck_filter = ""
+        if listen_info:
+            ps, pe = listen_info["pause_start"], listen_info["pause_end"]
+            duck_filter = f",volume=enable='between(t,{ps:.3f},{pe:.3f})':volume=0.0"
         filters.append(
             f"[{bgm_idx}:a]"
             "aformat=sample_rates=44100:channel_layouts=stereo,"
             f"atrim=0:{total_video_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={fade_out_start:.3f}:d=1.2,"
-            "volume=0.10[a_bgm]"
+            f"afade=t=out:st={fo_start:.3f}:d=1.2,"
+            f"volume={bgm_vol:.2f}{duck_filter}[a_bgm]"
         )
         audio_labels.append("a_bgm")
 
+    # FFmpeg loudnorm (-16 LUFS, -1.5 dBTP) seri genelinde dengeli ses başlangıcı
     if len(audio_labels) == 1:
-        filters.append("[a_voice]alimiter=limit=0.95[aout]")
+        filters.append("[a_voice]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
     else:
         mix_in = "".join(f"[{lbl}]" for lbl in audio_labels)
         filters.append(
             f"{mix_in}amix=inputs={len(audio_labels)}:duration=first:"
             "dropout_transition=0:normalize=0,"
-            "alimiter=limit=0.95[aout]"
+            "loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
         )
 
     cmd += [
@@ -665,6 +1187,7 @@ def build_video() -> None:
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-b:a", "192k",
+        "-ar", "44100",
         "-movflags", "+faststart",
         "-t", f"{total_video_dur:.3f}",
         str(OUTPUT_FILE),
