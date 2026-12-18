@@ -2,22 +2,9 @@ name: Generate Car YouTube Shorts
 
 on:
   workflow_dispatch:
-    inputs:
-      car_name:
-        description: 'Araba Adı (Örn: Dodge Viper RT/10)'
-        required: true
-        default: 'Dodge Viper RT/10'
-        type: string
-      rival_car:
-        description: 'Finalde Kapışacağı Rakip (Örn: Toyota Supra MK4)'
-        required: true
-        default: 'Toyota Supra MK4'
-        type: string
-      custom_narration:
-        description: 'Özel İngilizce Metin (Boş bırakırsan AI otomatik yazar)'
-        required: false
-        default: ''
-        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build-video:
@@ -25,34 +12,128 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-liberation
+          sudo apt-get install -y ffmpeg fonts-liberation fonts-dejavu-core
 
       - name: Install Python Packages
         run: |
           pip install --upgrade pip
-          pip install edge-tts pillow huggingface_hub
+          pip install -r requirements.txt
+
+      - name: Compute ElevenLabs Cache Key
+        id: tts_key
+        run: |
+          python - <<'EOF'
+          import hashlib
+          import json
+          import os
+          import make_shorts
+
+          cfg = make_shorts.load_config()
+          el = cfg.get("elevenlabs") or {}
+          enabled = bool(el.get("enabled"))
+          script_text = (
+              cfg.get("script_text") or make_shorts.DEFAULT_SCRIPT_TEXT
+          ).strip()
+          voice_id = (
+              el.get("voice_id") or make_shorts.EXPIRING_DEFAULT_ADAM_ID
+          ).strip()
+          model_id = el.get("model_id") or "eleven_multilingual_v2"
+          voice_settings = el.get("voice_settings") or {
+              "stability": 0.50,
+              "similarity_boost": 0.75,
+          }
+          output_format = el.get("output_format") or "mp3_44100_128"
+
+          hash_obj = {
+              "voice_id": voice_id,
+              "output_format": output_format,
+              "payload": {
+                  "text": script_text,
+                  "model_id": model_id,
+                  "voice_settings": voice_settings,
+              },
+          }
+          digest = hashlib.sha256(
+              json.dumps(
+                  hash_obj, sort_keys=True, ensure_ascii=False
+              ).encode("utf-8")
+          ).hexdigest()
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"enabled={'true' if enabled else 'false'}\n")
+              fh.write(f"hash={digest}\n")
+
+          print(f"TTS cache -> enabled={enabled}, key={digest[:12]}")
+          EOF
+
+      - name: Cache Whisper Model
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/huggingface/hub
+          key: whisper-small-en-${{ runner.os }}-v1
+
+      - name: Cache ElevenLabs Audio
+        id: tts_cache
+        if: steps.tts_key.outputs.enabled == 'true'
+        uses: actions/cache@v6
+        with:
+          path: .tts_cache
+          key: elevenlabs-tts-${{ steps.tts_key.outputs.hash }}
+
+      - name: Restore Cached ElevenLabs Audio
+        if: steps.tts_key.outputs.enabled == 'true' && steps.tts_cache.outputs.cache-hit == 'true'
+        run: |
+          if [ -f .tts_cache/voice.mp3 ] && [ -f .tts_cache/voice_cache.sha256 ]; then
+            mkdir -p assets
+            cp -f .tts_cache/voice.mp3 assets/voice.mp3
+            cp -f .tts_cache/voice_cache.sha256 assets/voice_cache.sha256
+            echo "Cached voice.mp3 restored into assets/ (0 ElevenLabs credits)."
+          fi
 
       - name: Generate Shorts Video
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          CAR_NAME: ${{ inputs.car_name }}
-          RIVAL_CAR: ${{ inputs.rival_car }}
-          CUSTOM_NARRATION: ${{ inputs.custom_narration }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: python make_shorts.py
 
+      - name: Stage ElevenLabs Audio for Cache
+        if: steps.tts_key.outputs.enabled == 'true' && steps.tts_cache.outputs.cache-hit != 'true'
+        env:
+          EXPECTED_HASH: ${{ steps.tts_key.outputs.hash }}
+        run: |
+          if [ -f assets/voice.mp3 ] && [ -f assets/voice_cache.sha256 ] && [ "$(tr -d '[:space:]' < assets/voice_cache.sha256)" = "$EXPECTED_HASH" ]; then
+            mkdir -p .tts_cache
+            cp -f assets/voice.mp3 .tts_cache/voice.mp3
+            cp -f assets/voice_cache.sha256 .tts_cache/voice_cache.sha256
+            echo "Staged voice.mp3 for GitHub Actions cache."
+          else
+            echo "No matching generated voice hash found; skipping TTS cache."
+          fi
+
       - name: Upload Final Video
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: final_shorts
           path: final_shorts.mp4
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Audio & Subtitles Backup
+        uses: actions/upload-artifact@v7
+        with:
+          name: shorts_assets
+          path: |
+            subtitles.ass
+            assets/voice.mp3
+          if-no-files-found: warn
+          retention-days: 14
