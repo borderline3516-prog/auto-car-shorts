@@ -31,6 +31,26 @@ FPS = 30
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".jfif", ".bmp", ".avif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
 
+ALLOWED_XFADE = {
+    "fade",
+    "fadeblack",
+    "fadewhite",
+    "wipeleft",
+    "wiperight",
+    "wipeup",
+    "wipedown",
+    "slideleft",
+    "slideright",
+    "slideup",
+    "slidedown",
+    "circleopen",
+    "circleclose",
+    "dissolve",
+    "smoothleft",
+    "smoothright",
+    "distance",
+}
+
 DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
     (("nineteen", "ninety", "nine"), "1999"),
     (("nineteen", "sixty", "four"), "1964"),
@@ -123,24 +143,109 @@ def get_search_dirs() -> list[Path]:
     return dirs
 
 
+def list_existing_assets() -> list[str]:
+    if not ASSETS_DIR.exists() or not ASSETS_DIR.is_dir():
+        return ["(assets klasörü yok)"]
+    files = sorted(p.as_posix() for p in ASSETS_DIR.rglob("*") if p.is_file())
+    return files if files else ["(assets klasörü boş)"]
+
+
 def find_file_in_dirs(filename: str) -> Path | None:
     cand = Path(filename)
     if cand.is_file():
         return cand
+
+    valid_exts = IMAGE_EXTS | AUDIO_EXTS
+    target_name = cand.name.lower().strip()
+    target_stem = clean_stem(cand, valid_exts)
+
     for d in get_search_dirs():
         p = d / filename
         if p.is_file():
             return p
+        if not d.exists() or not d.is_dir():
+            continue
+        candidates = (
+            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
+        )
+        for f in candidates:
+            if f.is_file() and f.name.lower().strip() == target_name:
+                return f
+        for f in candidates:
+            if not f.is_file() or f.suffix.lower() not in valid_exts:
+                continue
+            if target_stem and clean_stem(f, valid_exts) == target_stem:
+                return f
     return None
 
 
 def find_audio(target_stem: str) -> Path | None:
     target = target_stem.lower()
     for d in get_search_dirs():
-        for f in sorted(d.iterdir()):
+        if not d.exists() or not d.is_dir():
+            continue
+        candidates = (
+            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
+        )
+        for f in candidates:
             if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
                 if clean_stem(f, AUDIO_EXTS) == target:
                     return f
+    return None
+
+
+def find_bgm_file(voice_path: Path, cfg_audio: dict) -> Path | None:
+    if cfg_audio.get("bgm"):
+        found = find_file_in_dirs(cfg_audio["bgm"])
+        if found:
+            return found
+        print(
+            f"UYARI: audio.bgm bulunamadı ({cfg_audio['bgm']}); "
+            "yedek arama yapılıyor..."
+        )
+
+    bgm = find_audio("bgm")
+    if bgm:
+        return bgm
+
+    excluded = {voice_path.resolve()}
+    for key in ("sfx1", "sfx2"):
+        if cfg_audio.get(key):
+            f = find_file_in_dirs(cfg_audio[key])
+            if f:
+                excluded.add(f.resolve())
+
+    sfx_hints = (
+        "sfx1",
+        "sfx2",
+        "whoosh",
+        "impact",
+        "punchy",
+        "cinem",
+        "exhaust",
+        "engine",
+        "twin",
+        "aggressive",
+        "turbo",
+        "rev",
+    )
+    bgm_hints = ("bgm", "music", "instrumental")
+    for d in get_search_dirs():
+        if not d.exists() or not d.is_dir():
+            continue
+        candidates = (
+            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
+        )
+        for f in candidates:
+            if not f.is_file() or f.suffix.lower() not in AUDIO_EXTS:
+                continue
+            if f.resolve() in excluded:
+                continue
+            stem = clean_stem(f, AUDIO_EXTS)
+            if any(h in stem for h in bgm_hints) and not any(
+                s in stem for s in sfx_hints
+            ):
+                return f
     return None
 
 
@@ -234,16 +339,27 @@ def maybe_generate_voice(cfg: dict, script_text: str) -> Path | None:
 def find_sfx_files(
     voice_path: Path, bgm_path: Path | None, cfg_audio: dict
 ) -> tuple[Path | None, Path | None]:
-    sfx1 = (
-        find_file_in_dirs(cfg_audio["sfx1"])
-        if cfg_audio.get("sfx1")
-        else find_audio("sfx1")
-    )
-    sfx2 = (
-        find_file_in_dirs(cfg_audio["sfx2"])
-        if cfg_audio.get("sfx2")
-        else find_audio("sfx2")
-    )
+    if cfg_audio.get("sfx1"):
+        sfx1 = find_file_in_dirs(cfg_audio["sfx1"])
+        if not sfx1:
+            print(
+                f"UYARI: audio.sfx1 bulunamadı ({cfg_audio['sfx1']}); "
+                "yedek arama yapılıyor..."
+            )
+            sfx1 = find_audio("sfx1")
+    else:
+        sfx1 = find_audio("sfx1")
+
+    if cfg_audio.get("sfx2"):
+        sfx2 = find_file_in_dirs(cfg_audio["sfx2"])
+        if not sfx2:
+            print(
+                f"UYARI: audio.sfx2 bulunamadı ({cfg_audio['sfx2']}); "
+                "yedek arama yapılıyor..."
+            )
+            sfx2 = find_audio("sfx2")
+    else:
+        sfx2 = find_audio("sfx2")
 
     excluded = {voice_path.resolve()}
     if bgm_path:
@@ -256,16 +372,36 @@ def find_sfx_files(
     ignored = {"voice", "orta", "en güzeli", "en guzeli", "bgm"}
     extras: list[Path] = []
     for d in get_search_dirs():
-        for f in sorted(d.iterdir()):
+        if not d.exists() or not d.is_dir():
+            continue
+        candidates = (
+            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
+        )
+        for f in candidates:
             if f.is_file() and f.suffix.lower() in AUDIO_EXTS:
                 res = f.resolve()
                 stem = clean_stem(f, AUDIO_EXTS)
-                if res not in excluded and stem not in ignored:
+                if (
+                    res not in excluded
+                    and stem not in ignored
+                    and "instrumental" not in stem
+                ):
                     extras.append(f)
                     excluded.add(res)
 
     if not sfx1 and extras:
-        keys1 = ("sfx1", "egzoz", "egozo", "pat")
+        keys1 = (
+            "sfx1",
+            "egzoz",
+            "egozo",
+            "pat",
+            "whoosh",
+            "impact",
+            "punchy",
+            "cinem",
+            "swish",
+            "pass",
+        )
         for f in extras:
             if any(k in clean_stem(f, AUDIO_EXTS) for k in keys1):
                 sfx1 = f
@@ -275,7 +411,20 @@ def find_sfx_files(
             sfx1 = extras.pop(0)
 
     if not sfx2 and extras:
-        keys2 = ("sfx2", "ses", "iyi", "turbo", "rev")
+        keys2 = (
+            "sfx2",
+            "ses",
+            "iyi",
+            "turbo",
+            "rev",
+            "exhaust",
+            "engine",
+            "twin",
+            "aggressive",
+            "v8",
+            "roar",
+            "car",
+        )
         for f in extras:
             if any(k in clean_stem(f, AUDIO_EXTS) for k in keys2):
                 sfx2 = f
@@ -302,6 +451,8 @@ def image_sort_key(p: Path) -> tuple[int, str]:
 
 def find_numbered_images() -> list[Path]:
     for d in get_search_dirs():
+        if not d.exists() or not d.is_dir():
+            continue
         all_files = sorted(d.iterdir())
         images = [
             f for f in all_files
@@ -331,7 +482,7 @@ def build_collage_image(paths: list[Path], out_path: Path) -> Path:
         h = band_h if i < k - 1 else (3840 - band_h * (k - 1))
         f_parts.append(
             f"[{i}:v]scale=2160:{h}:force_original_aspect_ratio=increase,"
-            f"crop=2160:{h},setsar=1[c{i}]"
+            f"crop=2160:{h},setsar=1,format=rgb24[c{i}]"
         )
         labels.append(f"[c{i}]")
 
@@ -340,9 +491,7 @@ def build_collage_image(paths: list[Path], out_path: Path) -> Path:
         "color=yellow@0.95:t=fill"
         for j in range(1, k)
     )
-    f_parts.append(
-        f"{''.join(labels)}vstack=inputs={k}{dividers}[out]"
-    )
+    f_parts.append(f"{''.join(labels)}vstack=inputs={k}{dividers}[out]")
 
     cmd += [
         "-filter_complex", ";".join(f_parts),
@@ -378,7 +527,10 @@ def resolve_scenes(cfg: dict) -> list[dict]:
             for cname in item["collage"]:
                 found = find_file_in_dirs(cname)
                 if not found:
-                    raise FileNotFoundError(f"Kolaj görseli bulunamadı: {cname}")
+                    raise FileNotFoundError(
+                        f"Kolaj görseli bulunamadı: {cname} | "
+                        f"mevcut dosyalar: {list_existing_assets()}"
+                    )
                 c_paths.append(found)
             out_img = BUILD_CACHE_DIR / f"collage_{idx}.png"
             build_collage_image(c_paths, out_img)
@@ -389,7 +541,10 @@ def resolve_scenes(cfg: dict) -> list[dict]:
                 raise ValueError(f"Sahne {idx} içinde image veya collage yok.")
             found = find_file_in_dirs(fname)
             if not found:
-                raise FileNotFoundError(f"Görsel bulunamadı: {fname}")
+                raise FileNotFoundError(
+                    f"Görsel bulunamadı: {fname} | "
+                    f"mevcut dosyalar: {list_existing_assets()}"
+                )
             img_path = found
 
         resolved.append({
@@ -414,6 +569,19 @@ def get_audio_duration(audio_path: Path) -> float:
     ]
     out = subprocess.check_output(cmd, text=True).strip()
     return float(out)
+
+
+def build_atempo_chain(speed: float) -> str:
+    speed = max(0.25, float(speed))
+    parts: list[str] = []
+    while speed > 2.0:
+        parts.append("atempo=2.0")
+        speed /= 2.0
+    while speed < 0.5:
+        parts.append("atempo=0.5")
+        speed /= 0.5
+    parts.append(f"atempo={speed:.4f}")
+    return ",".join(parts)
 
 
 def norm_token(s: str) -> str:
@@ -871,11 +1039,7 @@ def build_video() -> None:
     if not voice:
         raise FileNotFoundError("voice.mp3 (veya orta.mp3) bulunamadı!")
 
-    bgm = (
-        find_file_in_dirs(cfg_audio["bgm"])
-        if cfg_audio.get("bgm")
-        else find_audio("bgm")
-    )
+    bgm = find_bgm_file(voice, cfg_audio)
     sfx1, sfx2 = find_sfx_files(voice, bgm, cfg_audio)
 
     raw_voice_dur = get_audio_duration(voice)
@@ -1001,186 +1165,188 @@ def build_video() -> None:
         cmd += ["-stream_loop", "-1", "-i", str(bgm)]
         next_idx += 1
 
-    filters = []
+    # --- Video filtre zinciri (Ken Burns + xfade + ASS altyazı) ---
+    filters: list[str] = []
+    default_motions = ("zoom_in", "zoom_out", "pan_right", "pan_left")
+
     for i, s in enumerate(scenes):
         fr = clip_frames[i]
-        motion = s.get("motion")
-        if not motion:
-            motion = ["zoom_in", "zoom_out", "pan_right", "pan_left"][i % 4]
-
-        if motion == "zoom_out":
+        denom = max(1, fr - 1)
+        motion = str(s.get("motion") or default_motions[i % 4]).lower()
+        if motion == "zoom_in":
             zp = (
-                f"zoompan=z='max(1.0,1.14-0.14*on/{fr})'"
-                ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f"z='1.0+0.10*min(on/{denom},1)':"
+                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+            )
+        elif motion == "zoom_out":
+            zp = (
+                f"z='1.10-0.10*min(on/{denom},1)':"
+                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
             )
         elif motion == "pan_right":
             zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
-                f":x='(iw-iw/zoom)*(0.25+0.50*on/{fr})'"
-                ":y='ih/2-(ih/zoom/2)'"
+                f"z='1.10':x='(iw-iw/zoom)*min(on/{denom},1)':"
+                "y='ih/2-(ih/zoom/2)'"
             )
         elif motion == "pan_left":
             zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
-                f":x='(iw-iw/zoom)*(0.75-0.50*on/{fr})'"
-                ":y='ih/2-(ih/zoom/2)'"
+                f"z='1.10':x='(iw-iw/zoom)*(1-min(on/{denom},1))':"
+                "y='ih/2-(ih/zoom/2)'"
             )
         else:
-            zp = (
-                f"zoompan=z='min(1.14,1+0.14*on/{fr})'"
-                ":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-            )
+            zp = "z='1.0':x='0':y='0'"
 
         filters.append(
             f"[{i}:v]scale=2160:3840:force_original_aspect_ratio=increase,"
-            f"crop=2160:3840,{zp}:d={fr}:s=1080x1920:fps={FPS},"
-            "eq=contrast=1.05:saturation=1.08,vignette=0.52,"
-            f"setsar=1,format=yuv420p,fps={FPS},settb=AVTB,"
-            f"setpts=PTS-STARTPTS[v{i}]"
+            f"crop=2160:3840,setsar=1,format=yuv420p,"
+            f"zoompan={zp}:d={fr}:s=1080x1920:fps={FPS},"
+            f"fps={FPS},settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p,setsar=1[v{i}]"
         )
 
-    if n == 1:
-        last_v = "v0"
-    else:
-        prev = "v0"
-        for i in range(1, n):
-            tr_name = scenes[i]["transition"]
-            tr_d = join_durs[i - 1]
+    cur_v = "v0"
+    for i in range(1, n):
+        out_v = f"vx{i}"
+        tr_d = join_durs[i - 1]
+        if tr_d > 0.01:
+            tr_name = str(scenes[i].get("transition") or "fade").lower()
+            if tr_name not in ALLOWED_XFADE:
+                tr_name = "fade"
             offset = scene_starts[i]
-            out_lbl = f"xf{i}"
             filters.append(
-                f"[{prev}][v{i}]xfade=transition={tr_name}:"
-                f"duration={tr_d:.3f}:offset={offset:.3f}[{out_lbl}]"
+                f"[{cur_v}][v{i}]xfade=transition={tr_name}:"
+                f"duration={tr_d:.3f}:offset={offset:.3f}[{out_v}]"
             )
-            prev = out_lbl
-        last_v = prev
+        else:
+            filters.append(f"[{cur_v}][v{i}]concat=n=2:v=1:a=0[{out_v}]")
+        cur_v = out_v
 
-    filters.append(f"[{last_v}]ass={SUBS_FILE.name}[vout]")
+    sub_escaped = (
+        SUBS_FILE.as_posix()
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+    )
+    filters.append(f"[{cur_v}]ass='{sub_escaped}',format=yuv420p[vout]")
 
-    voice_delay_ms = int(round(voice_delay * 1000))
-    audio_labels = ["a_voice"]
+    # --- Ses filtre zinciri (anlatım + SFX + BGM + limiter) ---
+    norm_a = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    atempo_chain = build_atempo_chain(voice_speed)
+    mix_labels: list[str] = []
+
     if listen_info and listen_info["is_mid"]:
         split_out = listen_info["split_out"]
-        p1_fade_st = max(0.0, split_out - 0.02)
-        p2_delay_ms = int(round(listen_info["pause_end"] * 1000))
+        d1_ms = max(0, int(round(voice_delay * 1000)))
+        d2_ms = max(0, int(round(listen_info["pause_end"] * 1000)))
+        f_out_st = max(0.0, split_out - 0.04)
         filters.append(
-            f"[{voice_idx}:a]atempo={voice_speed:.3f},"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            "asplit=2[vp1_raw][vp2_raw]"
+            f"[{voice_idx}:a]{norm_a},{atempo_chain},asplit=2[va_raw1][va_raw2]"
         )
         filters.append(
-            f"[vp1_raw]atrim=0:{split_out:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={p1_fade_st:.3f}:d=0.02,"
-            f"adelay={voice_delay_ms}|{voice_delay_ms}[vp1]"
+            f"[va_raw1]atrim=0:{split_out:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={f_out_st:.3f}:d=0.04,adelay={d1_ms}|{d1_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_voice1]"
         )
         filters.append(
-            f"[vp2_raw]atrim=start={split_out:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.02,"
-            f"adelay={p2_delay_ms}|{p2_delay_ms}[vp2]"
+            f"[va_raw2]atrim=start={split_out:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d=0.03,adelay={d2_ms}|{d2_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_voice2]"
         )
-        filters.append(
-            "[vp1][vp2]amix=inputs=2:duration=longest:"
-            "dropout_transition=0:normalize=0,"
-            f"volume=1.18,apad=whole_dur={total_video_dur:.3f}[a_voice]"
-        )
+        mix_labels.extend(["[a_voice1]", "[a_voice2]"])
     else:
+        d_ms = max(0, int(round(voice_delay * 1000)))
         filters.append(
-            f"[{voice_idx}:a]atempo={voice_speed:.3f},"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"adelay={voice_delay_ms}|{voice_delay_ms},"
-            f"volume=1.18,apad=whole_dur={total_video_dur:.3f}[a_voice]"
+            f"[{voice_idx}:a]{norm_a},{atempo_chain},adelay={d_ms}|{d_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_voice]"
         )
+        mix_labels.append("[a_voice]")
 
-    if sfx1_idx is not None:
-        sfx1_dur = min(2.2, get_audio_duration(sfx1))
-        sfx1_st = min(0.35, sfx1_dur * 0.25)
-        sfx1_fade = max(0.05, sfx1_dur - sfx1_st)
+    if sfx1_idx is not None and sfx1 is not None:
         sfx1_vol = float(cfg.get("sfx1_volume", 0.55))
+        sfx1_dur = max(0.1, min(get_audio_duration(sfx1), 2.2))
+        f1_st = min(0.35, max(0.0, sfx1_dur - 0.10))
+        f1_d = max(0.05, sfx1_dur - f1_st)
         filters.append(
-            f"[{sfx1_idx}:a]"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:{sfx1_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={sfx1_st:.3f}:d={sfx1_fade:.3f}:curve=exp,"
-            f"volume={sfx1_vol:.2f}[a_sfx1]"
+            f"[{sfx1_idx}:a]{norm_a},atrim=0:{sfx1_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={f1_st:.3f}:d={f1_d:.3f},volume={sfx1_vol:.3f},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_sfx1]"
         )
-        audio_labels.append("a_sfx1")
+        mix_labels.append("[a_sfx1]")
 
-    if listen_idx is not None and listen_info:
-        l_ms = int(round(listen_info["pause_start"] * 1000))
-        l_dur = min(
-            listen_info["pause_dur"],
-            get_audio_duration(listen_info["sfx_path"]),
+    if listen_idx is not None and listen_info is not None:
+        lb_dur = max(
+            0.1,
+            min(
+                get_audio_duration(listen_info["sfx_path"]),
+                listen_info["pause_dur"],
+            ),
         )
-        l_fo_d = min(0.25, l_dur * 0.25)
-        l_fo_st = max(0.0, l_dur - l_fo_d)
+        lb_ms = max(0, int(round(listen_info["pause_start"] * 1000)))
+        lb_fd = max(0.05, min(0.25, lb_dur * 0.3))
         filters.append(
-            f"[{listen_idx}:a]"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:{l_dur:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.04,"
-            f"afade=t=out:st={l_fo_st:.3f}:d={l_fo_d:.3f},"
-            f"adelay={l_ms}|{l_ms},volume=0.95[a_listen]"
+            f"[{listen_idx}:a]{norm_a},atrim=0:{lb_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={max(0.0, lb_dur - lb_fd):.3f}:d={lb_fd:.3f},"
+            f"volume=0.80,adelay={lb_ms}|{lb_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_listen]"
         )
-        audio_labels.append("a_listen")
+        mix_labels.append("[a_listen]")
+
+    sfx2_dur_raw = get_audio_duration(sfx2) if sfx2 is not None else 0.0
 
     if sfx2_mid_idx is not None:
-        s2_start = scene_starts[1] if n >= 2 else 0.0
-        s2_ms = int(round(s2_start * 1000))
-        mid_dur = min(2.0, get_audio_duration(sfx2))
-        mid_fade = min(1.0, mid_dur * 0.55)
-        mid_st = max(0.05, mid_dur - mid_fade)
+        mid_start = scene_starts[1]
+        d2m = max(0.1, min(sfx2_dur_raw, 2.0, max(0.1, total_video_dur - mid_start)))
+        f2m_d = max(0.05, min(0.40, d2m * 0.4))
+        mid_ms = max(0, int(round(mid_start * 1000)))
         filters.append(
-            f"[{sfx2_mid_idx}:a]"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:{mid_dur:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.10,"
-            f"afade=t=out:st={mid_st:.3f}:d={mid_fade:.3f}:curve=exp,"
-            f"adelay={s2_ms}|{s2_ms},volume=0.35[a_sfx2_mid]"
+            f"[{sfx2_mid_idx}:a]{norm_a},atrim=0:{d2m:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={max(0.0, d2m - f2m_d):.3f}:d={f2m_d:.3f},"
+            f"volume=0.35,adelay={mid_ms}|{mid_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_sfx2_mid]"
         )
-        audio_labels.append("a_sfx2_mid")
+        mix_labels.append("[a_sfx2_mid]")
 
     if sfx2_end_idx is not None:
-        last_start = scene_starts[-1]
-        last_ms = int(round(last_start * 1000))
-        rem_dur = max(0.8, total_video_dur - last_start)
-        end_dur = min(3.5, rem_dur, get_audio_duration(sfx2))
-        end_fade = min(0.9, end_dur * 0.35)
-        end_st = max(0.05, end_dur - end_fade)
+        end_start = scene_starts[-1] if n >= 2 else max(0.0, total_video_dur - 3.5)
+        d2e = max(0.1, min(sfx2_dur_raw, 3.5, max(0.1, total_video_dur - end_start)))
+        f2e_d = max(0.05, min(0.55, d2e * 0.4))
+        end_ms = max(0, int(round(end_start * 1000)))
         filters.append(
-            f"[{sfx2_end_idx}:a]"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:{end_dur:.3f},asetpts=PTS-STARTPTS,"
-            "afade=t=in:st=0:d=0.10,"
-            f"afade=t=out:st={end_st:.3f}:d={end_fade:.3f},"
-            f"adelay={last_ms}|{last_ms},volume=0.48[a_sfx2_end]"
+            f"[{sfx2_end_idx}:a]{norm_a},atrim=0:{d2e:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={max(0.0, d2e - f2e_d):.3f}:d={f2e_d:.3f},"
+            f"volume=0.48,adelay={end_ms}|{end_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            "[a_sfx2_end]"
         )
-        audio_labels.append("a_sfx2_end")
+        mix_labels.append("[a_sfx2_end]")
 
     if bgm_idx is not None:
-        fo_start = max(0.0, total_video_dur - 1.2)
         bgm_vol = float(cfg.get("bgm_volume", 0.10))
-        duck_filter = ""
-        if listen_info:
-            ps, pe = listen_info["pause_start"], listen_info["pause_end"]
-            duck_filter = f",volume=enable='between(t,{ps:.3f},{pe:.3f})':volume=0.0"
+        fade_bgm_d = min(1.2, total_video_dur)
+        fade_bgm_st = max(0.0, total_video_dur - fade_bgm_d)
         filters.append(
-            f"[{bgm_idx}:a]"
-            "aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"atrim=0:{total_video_dur:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={fo_start:.3f}:d=1.2,"
-            f"volume={bgm_vol:.2f}{duck_filter}[a_bgm]"
+            f"[{bgm_idx}:a]{norm_a},atrim=0:{total_video_dur:.3f},"
+            f"asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,"
+            f"afade=t=out:st={fade_bgm_st:.3f}:d={fade_bgm_d:.3f},"
+            f"volume={bgm_vol:.3f}[a_bgm]"
         )
-        audio_labels.append("a_bgm")
+        mix_labels.append("[a_bgm]")
 
-    # FFmpeg loudnorm (-16 LUFS, -1.5 dBTP) seri genelinde dengeli ses başlangıcı
-    if len(audio_labels) == 1:
-        filters.append("[a_voice]loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
-    else:
-        mix_in = "".join(f"[{lbl}]" for lbl in audio_labels)
+    if len(mix_labels) == 1:
         filters.append(
-            f"{mix_in}amix=inputs={len(audio_labels)}:duration=first:"
+            f"{mix_labels[0]}alimiter=limit=0.95:level=disabled[aout]"
+        )
+    else:
+        filters.append(
+            f"{''.join(mix_labels)}"
+            f"amix=inputs={len(mix_labels)}:duration=first:"
             "dropout_transition=0:normalize=0,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+            "alimiter=limit=0.95:level=disabled[aout]"
         )
 
     cmd += [
@@ -1189,19 +1355,22 @@ def build_video() -> None:
         "-map", "[aout]",
         "-c:v", "libx264",
         "-preset", "medium",
-        "-crf", "19",
+        "-crf", "20",
         "-pix_fmt", "yuv420p",
+        "-r", str(FPS),
         "-c:a", "aac",
         "-b:a", "192k",
         "-ar", "44100",
-        "-movflags", "+faststart",
+        "-ac", "2",
         "-t", f"{total_video_dur:.3f}",
+        "-movflags", "+faststart",
         str(OUTPUT_FILE),
     ]
 
-    print("Video render başlıyor...")
+    print("FFmpeg render başlıyor...")
     subprocess.run(cmd, check=True)
-    print(f"Tamamlandı! Çıktı: {OUTPUT_FILE}")
+    size_mb = OUTPUT_FILE.stat().st_size / (1024 * 1024)
+    print(f"Tamamlandı! Çıktı: {OUTPUT_FILE} ({size_mb:.2f} MB)")
 
 
 if __name__ == "__main__":
