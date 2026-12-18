@@ -779,7 +779,8 @@ def generate_ass(
         for i, active in enumerate(chunk):
             start = active["start"]
             if i + 1 < len(chunk):
-                end = max(start + 0.06, chunk[i + 1]["start"])
+                next_s = chunk[i + 1]["start"]
+                end = next_s if next_s > start else start + 0.01
             else:
                 if is_last_chunk:
                     tail = max(active["end"] + 0.35, start + 0.25)
@@ -787,7 +788,12 @@ def generate_ass(
                 else:
                     end = active["end"] + 0.10
                     if next_chunk_start is not None:
-                        end = min(end, max(start + 0.06, next_chunk_start))
+                        cap = (
+                            next_chunk_start
+                            if next_chunk_start > start
+                            else start + 0.01
+                        )
+                        end = min(end, cap)
 
             parts = []
             for j, item in enumerate(chunk):
@@ -1146,7 +1152,7 @@ def build_video() -> None:
             f"atrim=0:{end_dur:.3f},asetpts=PTS-STARTPTS,"
             "afade=t=in:st=0:d=0.10,"
             f"afade=t=out:st={end_st:.3f}:d={end_fade:.3f},"
-            f"adelay={last_ms}|{last_ms},volume=0.62[a_sfx2_end]"
+            f"adelay={last_ms}|{last_ms},volume=0.48[a_sfx2_end]"
         )
         audio_labels.append("a_sfx2_end")
 
