@@ -1,55 +1,28 @@
 {
-  "voice": "en-US-ChristopherNeural",
-  "rate": "+12%",
-  "narration": "Dodge built a street-legal race car so dangerous it was nicknamed the Widowmaker. Under the hood sat a massive eight-liter V-ten truck engine with zero traction control and no A-B-S. One mistake at six thousand R-P-M sent it straight into a wall. Viper or Supra—which beast wins?",
-  "scenes": [
-    {
-      "start": 0.0,
-      "type": "chase",
-      "sfx": "whoosh",
-      "shake": false,
-      "tag": "TOO DANGEROUS",
-      "title": "DODGE VIPER RT/10",
-      "subtitle": "Nicknamed 'The Widowmaker'",
-      "accent": [244, 63, 94],
-      "prompt": "2.5D anime automotive illustration in Initial D style, glossy red Dodge Viper RT/10 with white racing stripes drifting aggressively on a sunset highway, small cute white 2D stick-figure mascot wearing a flowing red scarf standing near the rear spoiler pointing forward, clean open sunset sky at top 40 percent for subtitles, no text"
-    },
-    {
-      "trigger_word": "hood",
-      "type": "engine",
-      "sfx": "slam",
-      "shake": true,
-      "tag": "PURE MUSCLE",
-      "title": "8.0L V10 ENGINE",
-      "subtitle": "No Traction Control • No ABS",
-      "accent": [56, 189, 248],
-      "prompt": "2.5D anime automotive technical illustration at dusk, glossy red Dodge Viper RT/10 with glowing electric-blue X-ray cutaway hood revealing a massive 8.0-liter V10 engine inside, small cute white 2D stick-figure mascot with red scarf standing beside the front fender pointing at the V10 engine, clean dark sky at top 40 percent, no text"
-    },
-    {
-      "trigger_word": "mistake",
-      "type": "dyno",
-      "sfx": "dyno",
-      "shake": true,
-      "gauge_max": 6200,
-      "gauge_unit": "RPM",
-      "tag": "RAW V10 TORQUE",
-      "title": "SIDE-PIPE ROAR",
-      "subtitle": "400+ HP • Zero Electronic Nannies",
-      "accent": [251, 146, 60],
-      "prompt": "2.5D anime automotive illustration inside a dark tuning dyno garage at night, rear three-quarter view of a glossy red Dodge Viper RT/10 strapped on dyno rollers shooting orange and blue flames from side exhaust pipes, small cute white 2D stick-figure mascot with red scarf cheering beside the car, clean dark upper wall at top 45 percent, no text, no gauges"
-    },
-    {
-      "trigger_word": "wall",
-      "lead_in": 0.10,
-      "type": "impact",
-      "sfx": "slam",
-      "shake": true,
-      "stamp": "BEAST!",
-      "tag": "VIPER VS SUPRA",
-      "title": "WHICH ONE WINS?",
-      "subtitle": "Drop Your Vote in Comments!",
-      "accent": [52, 211, 153],
-      "prompt": "2.5D anime automotive illustration, dramatic low-angle night shot of a glossy red Dodge Viper RT/10 launching on wet asphalt surrounded by red and blue anime energy streaks, small cute white 2D stick-figure mascot with red scarf raising both fists in victory beside the car, clean dark night sky at top 45 percent, no text"
+  "script_text": "Why did America ban and crush the Nissan R34 GT-R? In 1999, Nissan never crash-tested its twin-turbo RB26 beast for America. Feds raided garages, seized illegal imports, and smashed them into scrap. After 25 years, it's finally legal. Would you buy one?",
+  "voice_speed": 1.04,
+  "voice_delay": 0.12,
+  "fade_dur": 0.10,
+  "transition": "fade",
+  "end_hold": 0.0,
+  "sfx1_volume": 0.55,
+  "bgm_volume": 0.10,
+  "elevenlabs": {
+    "enabled": false,
+    "voice_id": "pNInz6obpgDQGcFmaJgB",
+    "model_id": "eleven_multilingual_v2",
+    "voice_settings": {
+      "stability": 0.50,
+      "similarity_boost": 0.75
     }
-  ]
+  },
+  "audio": {
+    "sfx1": "sfx1.mp3",
+    "sfx2": "sfx2.mp3",
+    "bgm": "bgm.mp3"
+  },
+  "number_map": {},
+  "scenes": [],
+  "listen_break": null,
+  "poll": null
 }
