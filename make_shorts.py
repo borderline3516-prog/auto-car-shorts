@@ -540,6 +540,13 @@ def resolve_scenes(cfg: dict) -> list[dict]:
             if not fname:
                 raise ValueError(f"Sahne {idx} içinde image veya collage yok.")
             found = find_file_in_dirs(fname)
+            if not found and item.get("fallback_image"):
+                fb_name = item["fallback_image"]
+                found = find_file_in_dirs(fb_name)
+                if found:
+                    print(
+                        f"UYARI: {fname} bulunamadı; yedek görsel kullanılıyor: {found}"
+                    )
             if not found:
                 raise FileNotFoundError(
                     f"Görsel bulunamadı: {fname} | "
@@ -928,15 +935,33 @@ def generate_ass(
     if cur:
         chunks.append(cur)
 
-    for idx in range(1, len(chunks)):
-        if len(chunks[idx]) == 1 and len(chunks[idx - 1]) == 3:
-            prev_last = chunks[idx - 1][-1]
-            cur_first = chunks[idx][0]
-            gap = cur_first["start"] - prev_last["end"]
-            prev_end = prev_last["word"].rstrip("\"'”’)")[-1:]
-            if prev_end not in ".?!," and gap <= 0.35:
-                moved = chunks[idx - 1].pop()
-                chunks[idx].insert(0, moved)
+    # Tek kelimelik virgüllü ("B,") veya sarkan ("REAR.") blokları birleştir
+    idx = 0
+    while idx < len(chunks):
+        if len(chunks[idx]) == 1:
+            word_txt = chunks[idx][0]["word"]
+            if (
+                word_txt.rstrip("\"'”’)").endswith(",")
+                and idx + 1 < len(chunks)
+                and len(chunks[idx + 1]) <= 2
+            ):
+                comb_len = len(
+                    " ".join(w["word"] for w in chunks[idx] + chunks[idx + 1])
+                )
+                gap_next = chunks[idx + 1][0]["start"] - chunks[idx][0]["end"]
+                if comb_len <= 19 and gap_next <= 0.65:
+                    chunks[idx + 1] = chunks[idx] + chunks[idx + 1]
+                    chunks.pop(idx)
+                    continue
+            if idx > 0 and len(chunks[idx - 1]) == 3:
+                prev_last = chunks[idx - 1][-1]
+                cur_first = chunks[idx][0]
+                gap_prev = cur_first["start"] - prev_last["end"]
+                prev_end = prev_last["word"].rstrip("\"'”’)")[-1:]
+                if prev_end not in ".?!," and gap_prev <= 0.65:
+                    moved = chunks[idx - 1].pop()
+                    chunks[idx].insert(0, moved)
+        idx += 1
 
     lines = [header]
 
