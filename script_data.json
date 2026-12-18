@@ -33,63 +33,67 @@
   },
   "scenes": [
     {
-      "collage": ["q_c1_audi.jpeg", "q_c2_bmw.jpeg", "q_c3_merc.jpeg"],
+      "collage": [
+        "Gemini_Generated_Image.jpeg",
+        "Gemini_Generated_Image (5).jpeg",
+        "Gemini_Generated_Image (1).jpeg"
+      ],
       "weight": 0.50,
       "motion": "zoom_in",
       "badge": "AWD SHOWDOWN",
       "transition": "fade"
     },
     {
-      "image": "q_01_hook_snow.jpeg",
+      "image": "Gemini_Generated_Image (2).jpeg",
       "weight": 0.60,
       "motion": "zoom_out",
       "badge": "AWD SHOWDOWN",
       "transition": "slideleft"
     },
     {
-      "image": "q_02_audi_drive.jpeg",
+      "image": "Gemini_Generated_Image (3).jpeg",
       "weight": 1.15,
       "motion": "pan_right",
       "badge": "1/3 | QUATTRO",
       "transition": "wipeleft"
     },
     {
-      "image": "q_03_audi_tech.jpeg",
+      "image": "Gemini_Generated_Image (4).jpeg",
       "weight": 1.15,
       "motion": "zoom_in",
       "badge": "1/3 | QUATTRO",
       "transition": "fade"
     },
     {
-      "image": "q_04_bmw_drive.jpeg",
+      "image": "Gemini_Generated_Image (5).jpeg",
       "weight": 1.15,
       "motion": "pan_left",
       "badge": "2/3 | XDRIVE",
       "transition": "slideleft"
     },
     {
-      "image": "q_05_bmw_tech.jpeg",
+      "image": "Gemini_Generated_Image (6).jpeg",
       "weight": 1.20,
       "motion": "zoom_out",
       "badge": "2/3 | XDRIVE",
       "transition": "fade"
     },
     {
-      "image": "q_06_merc_drive.jpeg",
+      "image": "Gemini_Generated_Image (7).jpeg",
       "weight": 1.10,
       "motion": "pan_right",
       "badge": "3/3 | 4MATIC",
       "transition": "slideleft"
     },
     {
-      "image": "q_07_merc_tech.jpeg",
+      "image": "Gemini_Generated_Image (8).jpeg",
       "weight": 1.15,
       "motion": "zoom_in",
       "badge": "3/3 | 4MATIC",
       "transition": "fade"
     },
     {
-      "image": "q_08_final_lineup.jpeg",
+      "image": "Gemini_Generated_Image (2).jpeg",
       "weight": 0.90,
       "motion": "zoom_out",
       "badge": "PICK ONE",
