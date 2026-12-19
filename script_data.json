@@ -32,42 +32,42 @@
   "scenes": [
     {
       "image": "Gemini_Generated_Image (11).jpeg",
-      "weight": 6.10,
+      "weight": 5.55,
       "motion": "zoom_in",
       "badge": "LE MANS 1999",
       "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (12).jpeg",
-      "weight": 5.15,
+      "weight": 4.30,
       "motion": "zoom_out",
       "badge": "THE AERO FLAW",
       "transition": "slideleft"
     },
     {
       "image": "Gemini_Generated_Image (13).jpeg",
-      "weight": 3.05,
+      "weight": 2.40,
       "motion": "pan_right",
       "badge": "NO. 4 — 2 FLIPS",
       "transition": "wipeleft"
     },
     {
       "image": "Gemini_Generated_Image (14).jpeg",
-      "weight": 4.40,
+      "weight": 4.35,
       "motion": "zoom_in",
       "badge": "LIVE ON TV",
       "transition": "slideleft"
     },
     {
       "image": "Gemini_Generated_Image (15).jpeg",
-      "weight": 2.60,
+      "weight": 2.65,
       "motion": "pan_left",
       "badge": "26-YEAR EXIT",
       "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (16).jpeg",
-      "weight": 2.05,
+      "weight": 2.55,
       "motion": "zoom_out",
       "badge": "NOT CLK GTR",
       "transition": "fade"
