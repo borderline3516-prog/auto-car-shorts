@@ -34,42 +34,42 @@
   },
   "scenes": [
     {
-      "image": "01.jpeg",
+      "image": "Gemini_Generated_Image.jpeg",
       "weight": 2.55,
       "motion": "zoom_in",
       "badge": "BANNED FOREVER",
       "transition": "fade"
     },
     {
-      "image": "02.jpeg",
+      "image": "Gemini_Generated_Image (1).jpeg",
       "weight": 4.15,
       "motion": "pan_right",
       "badge": "200 ROAD CARS",
       "transition": "slideleft"
     },
     {
-      "image": "03.jpeg",
+      "image": "Gemini_Generated_Image (2).jpeg",
       "weight": 5.10,
       "motion": "zoom_out",
       "badge": "890 KG | 2.5 SEC",
       "transition": "wipeleft"
     },
     {
-      "image": "04.jpeg",
+      "image": "Gemini_Generated_Image (3).jpeg",
       "weight": 2.25,
       "motion": "zoom_in",
       "badge": "INCHES AWAY",
       "transition": "slideleft"
     },
     {
-      "image": "05.jpeg",
+      "image": "Gemini_Generated_Image (4).jpeg",
       "weight": 5.10,
       "motion": "pan_left",
       "badge": "1986 | THE END",
       "transition": "fade"
     },
     {
-      "image": "06.jpeg",
+      "image": "Gemini_Generated_Image (5).jpeg",
       "weight": 2.65,
       "motion": "zoom_out",
       "badge": "PEAK MOTORSPORT?",
