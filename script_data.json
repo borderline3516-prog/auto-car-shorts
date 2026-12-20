@@ -1,6 +1,6 @@
 {
-  "script_text": "In 1999, Mercedes built a Le Mans car that literally flipped in mid-air — three times. Its short wheelbase and long overhangs let air lift the nose over crests. Mark Webber flipped twice before the race. Then Peter Dumbreck flew off-track live on TV — and survived. Mercedes left Le Mans for 26 years. And it wasn't the CLK GTR.",
-  "voice_speed": 1.10,
+  "script_text": "Banned for being too fast to race. With just 200 road cars required, makers built 550-horsepower monsters as light as 890 kilos — hitting 100 on gravel in about 2.5 seconds. Crowds stood inches from the bumpers. After deadly 1986 crashes in Portugal and Corsica, officials killed Group B for 1987 — and canceled Group S. Peak motorsport?",
+  "voice_speed": 1.12,
   "voice_delay": 0.10,
   "fade_dur": 0.10,
   "transition": "fade",
@@ -22,54 +22,57 @@
     "bgm": "NEFFEX - Addict (Instrumental).mp3"
   },
   "number_map": {
-    "c l k": "clk",
-    "g t r": "gtr",
-    "c l r": "clr",
-    "t v": "tv",
-    "mid air": "midair",
-    "off track": "offtrack"
+    "two hundred": "200",
+    "five hundred fifty": "550",
+    "eight hundred ninety": "890",
+    "one hundred": "100",
+    "two point five": "25",
+    "nineteen eighty six": "1986",
+    "nineteen eighty seven": "1987",
+    "group b": "groupb",
+    "group s": "groups"
   },
   "scenes": [
     {
-      "image": "Gemini_Generated_Image (11).jpeg",
-      "weight": 5.55,
+      "image": "01.jpeg",
+      "weight": 2.55,
       "motion": "zoom_in",
-      "badge": "LE MANS 1999",
+      "badge": "BANNED FOREVER",
       "transition": "fade"
     },
     {
-      "image": "Gemini_Generated_Image (12).jpeg",
-      "weight": 4.30,
-      "motion": "zoom_out",
-      "badge": "THE AERO FLAW",
+      "image": "02.jpeg",
+      "weight": 4.15,
+      "motion": "pan_right",
+      "badge": "200 ROAD CARS",
       "transition": "slideleft"
     },
     {
-      "image": "Gemini_Generated_Image (13).jpeg",
-      "weight": 2.40,
-      "motion": "pan_right",
-      "badge": "NO. 4 — 2 FLIPS",
+      "image": "03.jpeg",
+      "weight": 5.10,
+      "motion": "zoom_out",
+      "badge": "890 KG | 2.5 SEC",
       "transition": "wipeleft"
     },
     {
-      "image": "Gemini_Generated_Image (14).jpeg",
-      "weight": 4.35,
+      "image": "04.jpeg",
+      "weight": 2.25,
       "motion": "zoom_in",
-      "badge": "LIVE ON TV",
+      "badge": "INCHES AWAY",
       "transition": "slideleft"
     },
     {
-      "image": "Gemini_Generated_Image (15).jpeg",
-      "weight": 2.65,
+      "image": "05.jpeg",
+      "weight": 5.10,
       "motion": "pan_left",
-      "badge": "26-YEAR EXIT",
+      "badge": "1986 | THE END",
       "transition": "fade"
     },
     {
-      "image": "Gemini_Generated_Image (16).jpeg",
-      "weight": 2.55,
+      "image": "06.jpeg",
+      "weight": 2.65,
       "motion": "zoom_out",
-      "badge": "NOT CLK GTR",
+      "badge": "PEAK MOTORSPORT?",
       "transition": "fade"
     }
   ],
