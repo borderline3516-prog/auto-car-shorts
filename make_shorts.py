@@ -19,11 +19,11 @@ VOICE_CACHE_HASH = ASSETS_DIR / "voice_cache.sha256"
 EXPIRING_DEFAULT_ADAM_ID = "pNInz6obpgDQGcFmaJgB"
 
 DEFAULT_SCRIPT_TEXT = (
-    "America banned this JDM legend for 25 years — and it might be better than the R34. "
+    "America banned this JDM legend for 25 years, and it might be better than the R34. "
     "Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, "
     "a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. "
     "Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. "
-    "Now it's finally legal — S15 or R34?"
+    "Now it's finally legal. S15 or R34?"
 )
 
 FPS = 30
@@ -69,6 +69,8 @@ DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
     (("s", "fifteen"), "s15"),
     (("s", "fourteen"), "s14"),
     (("s", "thirteen"), "s13"),
+    (("six", "speed"), "6speed"),
+    (("five", "speed"), "5speed"),
     (("mk", "four"), "mk4"),
     (("mk", "five"), "mk5"),
     (("four", "matic"), "4matic"),
@@ -83,8 +85,8 @@ DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
 def load_config() -> dict:
     cfg = {
         "script_text": DEFAULT_SCRIPT_TEXT,
-        "voice_speed": 1.12,
-        "voice_delay": 0.20,
+        "voice_speed": 1.24,
+        "voice_delay": 0.18,
         "fade_dur": 0.0,
         "transition": "fade",
         "end_hold": 0.0,
@@ -572,17 +574,40 @@ def norm_token(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+def clean_script_words(script_text: str) -> list[str]:
+    return [w for w in script_text.split() if norm_token(w)]
+
+
+def word_weight(w: str) -> float:
+    tok = norm_token(w)
+    base = max(1.5, float(len(tok)))
+    clean_end = w.rstrip("\"'”’)")
+    last = clean_end[-1] if clean_end else ""
+    if last in ".?!":
+        base += 3.5
+    elif last in ",;:":
+        base += 1.5
+    return base
+
+
+def token_similarity(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if len(a) >= 3 and len(b) >= 3 and (a in b or b in a):
+        return max(0.82, min(len(a), len(b)) / max(len(a), len(b)))
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
 def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
-    raw_words = script_text.split()
-    weights = []
-    for w in raw_words:
-        clean_end = w.rstrip("\"'”’)")
-        last = clean_end[-1] if clean_end else ""
-        bonus = 3 if last in ".?!" else (1 if last == "," else 0)
-        weights.append(len(w) + bonus)
-    total_w = sum(weights) or 1
-    usable_dur = max(1.0, total_dur - 0.20)
-    t = 0.05
+    raw_words = clean_script_words(script_text)
+    if not raw_words:
+        return []
+    weights = [word_weight(w) for w in raw_words]
+    total_w = sum(weights) or 1.0
+    usable_dur = max(0.8, total_dur - 0.16)
+    t = 0.04
     words = []
     for w, wt in zip(raw_words, weights):
         dur = usable_dur * (wt / total_w)
@@ -592,17 +617,17 @@ def fallback_timestamps(script_text: str, total_dur: float) -> list[dict]:
 
 
 def normalize_whisper_words(
-    raw_whisper: list[dict], extra_map: dict
+    raw_whisper: list[dict], extra_map: dict, script_tok_set: set[str]
 ) -> list[dict]:
     cleaned = []
     for w in raw_whisper:
         tok = norm_token(w["word"])
         if tok:
-            cleaned.append({
-                "tok": tok,
-                "start": float(w["start"]),
-                "end": float(w["end"]),
-            })
+            ws = max(0.0, float(w["start"]))
+            we = max(ws + 0.04, float(w["end"]))
+            if we - ws > 1.2:
+                ws = max(ws, we - 0.70)
+            cleaned.append({"tok": tok, "start": ws, "end": we})
 
     patterns = list(DEFAULT_NUMBER_PATTERNS)
     for phrase, replacement in extra_map.items():
@@ -634,7 +659,28 @@ def normalize_whisper_words(
         if not matched:
             out.append(cleaned[i])
             i += 1
-    return out
+
+    merged = []
+    i = 0
+    while i < len(out):
+        did_merge = False
+        for span in (3, 2):
+            if i + span <= len(out):
+                comb = "".join(out[i + k]["tok"] for k in range(span))
+                dur = out[i + span - 1]["end"] - out[i]["start"]
+                if comb in script_tok_set and dur <= 2.2:
+                    merged.append({
+                        "tok": comb,
+                        "start": out[i]["start"],
+                        "end": out[i + span - 1]["end"],
+                    })
+                    i += span
+                    did_merge = True
+                    break
+        if not did_merge:
+            merged.append(out[i])
+            i += 1
+    return merged
 
 
 def align_script_to_whisper(
@@ -643,102 +689,158 @@ def align_script_to_whisper(
     total_dur: float,
     extra_map: dict,
 ) -> list[dict]:
-    if not raw_whisper:
+    script_words = clean_script_words(script_text)
+    n_s = len(script_words)
+    if n_s == 0:
+        return []
+    if not raw_whisper or total_dur <= 0.2:
+        print("Altyazı hizalama: Whisper boş, orantılı zamanlama kullanılıyor.")
         return fallback_timestamps(script_text, total_dur)
 
-    w_words = normalize_whisper_words(raw_whisper, extra_map)
-    if not w_words:
+    s_toks = [norm_token(w) for w in script_words]
+    w_words = normalize_whisper_words(raw_whisper, extra_map, set(s_toks))
+    n_w = len(w_words)
+    if n_w == 0:
+        print("Altyazı hizalama: Geçerli kelime yok, orantılı zamanlama.")
         return fallback_timestamps(script_text, total_dur)
 
-    w_chars: list[tuple[str, float, float]] = []
-    for w in w_words:
-        tok = w["tok"]
-        ws, we = w["start"], w["end"]
-        if we - ws > 1.0:
-            ws = max(ws, we - 0.75)
-        dur = max(0.04, we - ws)
-        n_ch = len(tok)
-        for k, ch in enumerate(tok):
-            cs = ws + dur * (k / n_ch)
-            ce = ws + dur * ((k + 1) / n_ch)
-            w_chars.append((ch, cs, ce))
+    s_weights = [word_weight(w) for w in script_words]
+    s_total_w = sum(s_weights) or 1.0
+    s_rel: list[float] = []
+    cum = 0.0
+    for wt in s_weights:
+        s_rel.append((cum + 0.5 * wt) / s_total_w)
+        cum += wt
 
-    w_str = "".join(ch for ch, _, _ in w_chars)
-    script_words = script_text.split()
-    s_parts: list[str] = []
-    word_spans: list[tuple[int, int]] = []
-    pos = 0
-    for sw in script_words:
-        tok = norm_token(sw)
-        s_parts.append(tok)
-        word_spans.append((pos, pos + len(tok)))
-        pos += len(tok)
-    s_str = "".join(s_parts)
+    w_rel = [
+        min(1.0, max(0.0, 0.5 * (w["start"] + w["end"]) / total_dur))
+        for w in w_words
+    ]
 
-    sm = difflib.SequenceMatcher(None, s_str, w_str, autojunk=False)
-    char_map: dict[int, tuple[float, float]] = {}
-    for a, b, size in sm.get_matching_blocks():
-        for k in range(size):
-            char_map[a + k] = (w_chars[b + k][1], w_chars[b + k][2])
+    neg_inf = -1e9
+    dp = [[neg_inf] * (n_w + 1) for _ in range(n_s + 1)]
+    bt = [[0] * (n_w + 1) for _ in range(n_s + 1)]
+    dp[0][0] = 0.0
+    for i in range(1, n_s + 1):
+        dp[i][0] = dp[i - 1][0] - 0.6
+        bt[i][0] = 2
+    for j in range(1, n_w + 1):
+        dp[0][j] = dp[0][j - 1] - 0.4
+        bt[0][j] = 3
 
-    anchors: list[tuple[float, float] | None] = []
-    for cs, ce in word_spans:
-        span_len = max(1, ce - cs)
-        hits = [char_map[p] for p in range(cs, ce) if p in char_map]
-        if len(hits) / span_len >= 0.45:
-            st = min(h[0] for h in hits)
-            en = max(h[1] for h in hits)
-            anchors.append((st, en) if en - st <= 1.2 else None)
+    for i in range(1, n_s + 1):
+        st = s_toks[i - 1]
+        sr = s_rel[i - 1]
+        for j in range(1, n_w + 1):
+            best = dp[i - 1][j] - 0.6
+            act = 2
+            v3 = dp[i][j - 1] - 0.4
+            if v3 > best:
+                best = v3
+                act = 3
+            time_diff = abs(sr - w_rel[j - 1])
+            if time_diff <= 0.25:
+                sim = token_similarity(st, w_words[j - 1]["tok"])
+                min_sim = 0.72 if len(st) <= 3 else 0.62
+                if sim >= min_sim:
+                    v1 = dp[i - 1][j - 1] + (3.2 * sim - 2.2 * time_diff)
+                    if v1 > best:
+                        best = v1
+                        act = 1
+            dp[i][j] = best
+            bt[i][j] = act
+
+    anchors: list[tuple[float, float] | None] = [None] * n_s
+    i, j = n_s, n_w
+    while i > 0 or j > 0:
+        act = bt[i][j]
+        if act == 1:
+            ww = w_words[j - 1]
+            if ww["end"] - ww["start"] <= 1.8:
+                anchors[i - 1] = (ww["start"], ww["end"])
+            i -= 1
+            j -= 1
+        elif act == 2:
+            i -= 1
         else:
-            anchors.append(None)
+            j -= 1
 
-    if not any(anchors):
+    anchored_count = sum(1 for a in anchors if a is not None)
+    coverage = anchored_count / n_s
+    print(
+        f"Altyazı hizalama: {anchored_count}/{n_s} kelime eşleşti "
+        f"(%{coverage * 100:.0f})."
+    )
+    if coverage < 0.50:
+        print("UYARI: Eşleşme oranı düşük; güvenli orantılı zamanlamaya geçildi.")
         return fallback_timestamps(script_text, total_dur)
+
+    last_t = -1.0
+    for idx in range(n_s):
+        if anchors[idx] is not None:
+            st, en = anchors[idx]
+            if st < last_t - 0.05:
+                anchors[idx] = None
+            else:
+                last_t = st
 
     aligned: list[dict] = [
         {"word": sw, "start": 0.0, "end": 0.0} for sw in script_words
     ]
     i = 0
-    n_words = len(script_words)
-    while i < n_words:
+    while i < n_s:
         if anchors[i] is not None:
             aligned[i]["start"], aligned[i]["end"] = anchors[i]
             i += 1
         else:
             j = i
-            while j < n_words and anchors[j] is None:
+            while j < n_s and anchors[j] is None:
                 j += 1
             t0 = aligned[i - 1]["end"] if i > 0 else 0.02
-            t1 = (
-                anchors[j][0]
-                if j < n_words
-                else max(t0 + 0.25 * (j - i), total_dur - 0.1)
-            )
-            if t1 <= t0 + 0.06 * (j - i):
-                t1 = t0 + 0.12 * (j - i)
-            weights = [
-                max(1, len(norm_token(script_words[k])))
-                for k in range(i, j)
-            ]
-            w_sum = sum(weights)
+            if j < n_s and anchors[j] is not None:
+                t1 = anchors[j][0]
+            else:
+                t1 = max(t0 + 0.12 * (j - i), total_dur - 0.08)
+            if t1 <= t0 + 0.04 * (j - i):
+                t1 = t0 + 0.08 * (j - i)
+            seg_w = [s_weights[k] for k in range(i, j)]
+            w_sum = sum(seg_w) or 1.0
             cur_t = t0
-            for k, wt in zip(range(i, j), weights):
+            for k, wt in zip(range(i, j), seg_w):
                 d = (t1 - t0) * (wt / w_sum)
                 aligned[k]["start"] = cur_t
                 aligned[k]["end"] = cur_t + d
                 cur_t += d
             i = j
 
-    for idx in range(len(aligned)):
+    for idx in range(n_s):
         if idx > 0:
             prev_s = aligned[idx - 1]["start"]
-            prev_e = aligned[idx - 1]["end"]
-            if aligned[idx]["start"] < prev_s + 0.04:
-                aligned[idx]["start"] = max(prev_e, prev_s + 0.06)
-        if aligned[idx]["end"] < aligned[idx]["start"] + 0.06:
-            aligned[idx]["end"] = aligned[idx]["start"] + 0.08
+            if aligned[idx]["start"] < prev_s + 0.03:
+                aligned[idx]["start"] = prev_s + 0.03
+        if aligned[idx]["end"] < aligned[idx]["start"] + 0.05:
+            aligned[idx]["end"] = aligned[idx]["start"] + 0.05
+        aligned[idx]["start"] = min(
+            aligned[idx]["start"], max(0.0, total_dur - 0.08)
+        )
+        aligned[idx]["end"] = min(aligned[idx]["end"], total_dur)
 
     return aligned
+
+
+def extract_hint_terms(script_text: str) -> str:
+    hints: list[str] = []
+    seen: set[str] = set()
+    for raw in script_text.split():
+        cleaned = raw.strip(".,?!\"'”’()—-")
+        if not cleaned:
+            continue
+        has_digit = any(ch.isdigit() for ch in cleaned)
+        is_special = has_digit or cleaned.isupper() or "-" in cleaned
+        if is_special and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            hints.append(cleaned)
+    return ", ".join(hints[:12])
 
 
 def get_raw_word_timestamps(
@@ -757,10 +859,12 @@ def get_raw_word_timestamps(
 
         print("Ses analiz ediliyor (small.en)...")
         model = WhisperModel("small.en", device="cpu", compute_type="int8")
+        hint_prompt = extract_hint_terms(script_text) or None
         segments, _ = model.transcribe(
             str(audio_path),
             word_timestamps=True,
-            initial_prompt=script_text,
+            initial_prompt=hint_prompt,
+            condition_on_previous_text=False,
             vad_filter=False,
         )
         for seg in segments:
@@ -769,12 +873,17 @@ def get_raw_word_timestamps(
                     txt = w.word.strip()
                     if txt:
                         ws = max(0.0, float(w.start))
-                        we = max(ws + 0.05, float(w.end))
+                        we = max(ws + 0.04, float(w.end))
                         raw_whisper.append({
                             "word": txt,
                             "start": ws,
                             "end": we,
                         })
+        if raw_whisper:
+            print(
+                f"Whisper: {len(raw_whisper)} kelime "
+                f"({raw_whisper[0]['start']:.2f}s .. {raw_whisper[-1]['end']:.2f}s)"
+            )
     except Exception as e:
         print(f"Whisper uyarısı, yedek zamanlamaya geçiliyor: {e}")
 
@@ -1026,8 +1135,8 @@ def generate_ass(
 def build_video() -> None:
     cfg = load_config()
     script_text = (cfg.get("script_text") or DEFAULT_SCRIPT_TEXT).strip()
-    voice_speed = float(cfg.get("voice_speed", 1.12))
-    voice_delay = float(cfg.get("voice_delay", 0.20))
+    voice_speed = float(cfg.get("voice_speed", 1.24))
+    voice_delay = float(cfg.get("voice_delay", 0.18))
     fade_dur = max(0.0, float(cfg.get("fade_dur", 0.0)))
     zoom_strength = max(0.0, min(0.15, float(cfg.get("zoom_strength", 0.06))))
     poll_cfg = cfg.get("poll")
@@ -1065,7 +1174,7 @@ def build_video() -> None:
 
     n = len(scenes)
     fade = fade_dur if (n > 1 and fade_dur > 0.01) else 0.0
-    target_dur = voice_delay + voice_dur + pause_dur + end_hold + 0.25
+    target_dur = voice_delay + voice_dur + pause_dur + end_hold + 0.20
 
     total_weight = sum(s["weight"] for s in scenes)
     clip_frames: list[int] = []
