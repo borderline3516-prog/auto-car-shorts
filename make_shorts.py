@@ -595,7 +595,7 @@ def token_similarity(a: str, b: str) -> float:
         return 0.0
     if a == b:
         return 1.0
-    if len(a) >= 3 and len(b) >= 3 and (a in b or b in a):
+    if len(a) >= 4 and len(b) >= 4 and (a in b or b in a):
         return max(0.82, min(len(a), len(b)) / max(len(a), len(b)))
     return difflib.SequenceMatcher(None, a, b).ratio()
 
@@ -683,6 +683,76 @@ def normalize_whisper_words(
     return merged
 
 
+def repair_drift_and_gaps(
+    aligned: list[dict], s_weights: list[float], total_dur: float
+) -> list[dict]:
+    n = len(aligned)
+    if n == 0:
+        return aligned
+    tot_w = sum(s_weights) or 1.0
+    exp_t: list[float] = []
+    cum = 0.0
+    for wt in s_weights:
+        exp_t.append(0.04 + max(0.6, total_dur - 0.16) * (cum / tot_w))
+        cum += wt
+
+    max_drift = max(2.0, total_dur * 0.14)
+    valid = [
+        abs(w["start"] - exp_t[i]) <= max_drift and (w["end"] - w["start"]) <= 1.8
+        for i, w in enumerate(aligned)
+    ]
+
+    last_v = -1
+    for i in range(n):
+        if valid[i]:
+            if last_v >= 0:
+                actual_dt = aligned[i]["start"] - aligned[last_v]["end"]
+                exp_dt = exp_t[i] - exp_t[last_v]
+                if actual_dt > max(1.8, exp_dt * 2.1) or actual_dt < -0.05:
+                    valid[i] = False
+                    continue
+            last_v = i
+
+    repaired_spans = sum(1 for v in valid if not v)
+    if repaired_spans:
+        print(f"Altyazı kayma koruması: {repaired_spans} kelime yeniden hizalandı.")
+
+    out = [dict(w) for w in aligned]
+    i = 0
+    while i < n:
+        if valid[i]:
+            i += 1
+        else:
+            j = i
+            while j < n and not valid[j]:
+                j += 1
+            t0 = out[i - 1]["end"] if i > 0 else 0.04
+            t1 = out[j]["start"] if j < n else (total_dur - 0.08)
+            if t1 <= t0 + 0.05 * (j - i):
+                t1 = min(total_dur - 0.04, t0 + 0.10 * (j - i))
+            seg_w = [s_weights[k] for k in range(i, j)]
+            w_sum = sum(seg_w) or 1.0
+            cur = t0
+            for k, wt in zip(range(i, j), seg_w):
+                d = (t1 - t0) * (wt / w_sum)
+                out[k]["start"] = cur
+                out[k]["end"] = cur + d
+                cur += d
+            i = j
+
+    for idx in range(n):
+        if idx > 0:
+            prev_s = out[idx - 1]["start"]
+            if out[idx]["start"] < prev_s + 0.03:
+                out[idx]["start"] = prev_s + 0.03
+        if out[idx]["end"] < out[idx]["start"] + 0.05:
+            out[idx]["end"] = out[idx]["start"] + 0.05
+        out[idx]["start"] = min(out[idx]["start"], max(0.0, total_dur - 0.08))
+        out[idx]["end"] = min(out[idx]["end"], total_dur)
+
+    return out
+
+
 def align_script_to_whisper(
     script_text: str,
     raw_whisper: list[dict],
@@ -739,11 +809,11 @@ def align_script_to_whisper(
                 best = v3
                 act = 3
             time_diff = abs(sr - w_rel[j - 1])
-            if time_diff <= 0.25:
+            if time_diff <= 0.14:
                 sim = token_similarity(st, w_words[j - 1]["tok"])
-                min_sim = 0.72 if len(st) <= 3 else 0.62
+                min_sim = 1.0 if len(st) <= 3 else 0.68
                 if sim >= min_sim:
-                    v1 = dp[i - 1][j - 1] + (3.2 * sim - 2.2 * time_diff)
+                    v1 = dp[i - 1][j - 1] + (3.2 * sim - 2.6 * time_diff)
                     if v1 > best:
                         best = v1
                         act = 1
@@ -813,19 +883,7 @@ def align_script_to_whisper(
                 cur_t += d
             i = j
 
-    for idx in range(n_s):
-        if idx > 0:
-            prev_s = aligned[idx - 1]["start"]
-            if aligned[idx]["start"] < prev_s + 0.03:
-                aligned[idx]["start"] = prev_s + 0.03
-        if aligned[idx]["end"] < aligned[idx]["start"] + 0.05:
-            aligned[idx]["end"] = aligned[idx]["start"] + 0.05
-        aligned[idx]["start"] = min(
-            aligned[idx]["start"], max(0.0, total_dur - 0.08)
-        )
-        aligned[idx]["end"] = min(aligned[idx]["end"], total_dur)
-
-    return aligned
+    return repair_drift_and_gaps(aligned, s_weights, total_dur)
 
 
 def extract_hint_terms(script_text: str) -> str:
