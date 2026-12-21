@@ -6,7 +6,7 @@
   "transition": "fade",
   "end_hold": 0.0,
   "sfx1_volume": 0.65,
-  "bgm_volume": 0.05,
+  "bgm_volume": 0.14,
   "elevenlabs": {
     "enabled": true,
     "voice_id": "eGSd0uV8dNQnZuEEX9lu",
@@ -17,9 +17,9 @@
     }
   },
   "audio": {
-    "sfx1": "s15_turbo_flutter.mp3",
-    "sfx2": "",
-    "bgm": "NEFFEX - Addict (Instrumental).mp3"
+    "sfx1": "Aggressive_JDM_4-cyl_#3-1797877223892.mp3",
+    "sfx2": "Aggressive_JDM_4-cyl_#4-1797877223893.mp3",
+    "bgm": "Myuu - Final Boss.mp3"
   },
   "number_map": {
     "twenty five": "25",
