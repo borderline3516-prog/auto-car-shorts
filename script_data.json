@@ -2,13 +2,16 @@
   "script_text": "America banned this JDM legend for 25 years — and it might be better than the R34. Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. Now it's finally legal — S15 or R34?",
   "voice_speed": 1.12,
   "voice_delay": 0.20,
-  "fade_dur": 0.05,
+  "fade_dur": 0.0,
   "transition": "fade",
   "end_hold": 0.0,
+  "zoom_strength": 0.06,
   "sfx1_volume": 0.65,
-  "bgm_volume": 0.14,
+  "sfx2_volume": 0.35,
+  "bgm_volume": 0.16,
+  "bgm_start": 0.0,
   "elevenlabs": {
-    "enabled": true,
+    "enabled": false,
     "voice_id": "eGSd0uV8dNQnZuEEX9lu",
     "model_id": "eleven_multilingual_v2",
     "voice_settings": {
@@ -17,9 +20,18 @@
     }
   },
   "audio": {
+    "voice": "",
     "sfx1": "Aggressive_JDM_4-cyl_#3-1797877223892.mp3",
     "sfx2": "Aggressive_JDM_4-cyl_#4-1797877223893.mp3",
     "bgm": "Myuu - Final Boss.mp3"
+  },
+  "safe_zone": {
+    "margin_l": 80,
+    "margin_r": 80,
+    "sub_alignment": 5,
+    "sub_margin_v": 0,
+    "badge_margin_v": 305,
+    "poll_y": 820
   },
   "number_map": {
     "twenty five": "25",
@@ -38,43 +50,37 @@
       "image": "Gemini_Generated_Image.jpeg",
       "weight": 3.05,
       "motion": "zoom_in",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (1).jpeg",
       "weight": 2.45,
       "motion": "zoom_out",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (2).jpeg",
       "weight": 6.90,
       "motion": "zoom_in",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (3).jpeg",
       "weight": 2.65,
       "motion": "pan_right",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (4).jpeg",
       "weight": 4.75,
       "motion": "zoom_in",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (5).jpeg",
       "weight": 2.95,
       "motion": "zoom_out",
-      "badge": "",
-      "transition": "fade"
+      "badge": ""
     }
   ],
   "listen_break": null,
