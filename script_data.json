@@ -1,7 +1,7 @@
 {
-  "script_text": "America banned this JDM legend for 25 years — and it might be better than the R34. Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. Now it's finally legal — S15 or R34?",
-  "voice_speed": 1.12,
-  "voice_delay": 0.20,
+  "script_text": "America banned this JDM legend for 25 years, and it might be better than the R34. Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. Now it's finally legal. S15 or R34?",
+  "voice_speed": 1.24,
+  "voice_delay": 0.18,
   "fade_dur": 0.0,
   "transition": "fade",
   "end_hold": 0.0,
@@ -39,8 +39,11 @@
     "s fifteen": "s15",
     "spec r": "specr",
     "sr twenty det": "sr20det",
+    "sr twenty d": "sr20det",
+    "sr20d": "sr20det",
+    "sylvia": "silvia",
     "two hundred fifty": "250",
-    "six": "6",
+    "six speed": "6speed",
     "one thousand two hundred forty": "1240",
     "twelve forty": "1240",
     "u s": "us"
