@@ -1,12 +1,12 @@
 {
-  "script_text": "Banned for being too fast to race. With just 200 road cars required, makers built 550-horsepower monsters as light as 890 kilos — hitting 100 on gravel in about 2.5 seconds. Crowds stood inches from the bumpers. After deadly 1986 crashes in Portugal and Corsica, officials killed Group B for 1987 — and canceled Group S. Peak motorsport?",
+  "script_text": "America banned this JDM legend for 25 years — and it might be better than the R34. Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. Now it's finally legal — S15 or R34?",
   "voice_speed": 1.12,
-  "voice_delay": 0.10,
-  "fade_dur": 0.10,
+  "voice_delay": 0.20,
+  "fade_dur": 0.05,
   "transition": "fade",
   "end_hold": 0.0,
-  "sfx1_volume": 0.50,
-  "bgm_volume": 0.10,
+  "sfx1_volume": 0.65,
+  "bgm_volume": 0.05,
   "elevenlabs": {
     "enabled": true,
     "voice_id": "eGSd0uV8dNQnZuEEX9lu",
@@ -17,62 +17,63 @@
     }
   },
   "audio": {
-    "sfx1": "Instant_punchy_cinem_#3-1797609585570.mp3",
-    "sfx2": "Aggressive_twin-turb_#2-1797609734955.mp3",
+    "sfx1": "s15_turbo_flutter.mp3",
+    "sfx2": "",
     "bgm": "NEFFEX - Addict (Instrumental).mp3"
   },
   "number_map": {
-    "two hundred": "200",
-    "five hundred fifty": "550",
-    "eight hundred ninety": "890",
-    "one hundred": "100",
-    "two point five": "25",
-    "nineteen eighty six": "1986",
-    "nineteen eighty seven": "1987",
-    "group b": "groupb",
-    "group s": "groups"
+    "twenty five": "25",
+    "r thirty four": "r34",
+    "s fifteen": "s15",
+    "spec r": "specr",
+    "sr twenty det": "sr20det",
+    "two hundred fifty": "250",
+    "six": "6",
+    "one thousand two hundred forty": "1240",
+    "twelve forty": "1240",
+    "u s": "us"
   },
   "scenes": [
     {
       "image": "Gemini_Generated_Image.jpeg",
-      "weight": 2.05,
+      "weight": 3.05,
       "motion": "zoom_in",
-      "badge": "BANNED FOREVER",
+      "badge": "",
       "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (1).jpeg",
-      "weight": 4.35,
-      "motion": "pan_right",
-      "badge": "200 ROAD CARS",
-      "transition": "slideleft"
+      "weight": 2.45,
+      "motion": "zoom_out",
+      "badge": "",
+      "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (2).jpeg",
-      "weight": 5.55,
-      "motion": "zoom_out",
-      "badge": "890 KG | 2.5 SEC",
-      "transition": "wipeleft"
+      "weight": 6.90,
+      "motion": "zoom_in",
+      "badge": "",
+      "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (3).jpeg",
-      "weight": 2.30,
-      "motion": "zoom_in",
-      "badge": "INCHES AWAY",
-      "transition": "slideleft"
+      "weight": 2.65,
+      "motion": "pan_right",
+      "badge": "",
+      "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (4).jpeg",
-      "weight": 6.30,
-      "motion": "pan_left",
-      "badge": "1986 | THE END",
+      "weight": 4.75,
+      "motion": "zoom_in",
+      "badge": "",
       "transition": "fade"
     },
     {
       "image": "Gemini_Generated_Image (5).jpeg",
-      "weight": 1.65,
+      "weight": 2.95,
       "motion": "zoom_out",
-      "badge": "PEAK MOTORSPORT?",
+      "badge": "",
       "transition": "fade"
     }
   ],
