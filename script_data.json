@@ -1,14 +1,12 @@
 {
-  "script_text": "America banned this JDM legend for 25 years, and it might be better than the R34. Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. Now it's finally legal. S15 or R34?",
-  "voice_speed": 1.24,
+  "script_text": "In 1997, Honda built a 1.6-liter Civic that humiliated supercars without a turbo. The EK9 Civic Type R packed a hand-ported B16B engine screaming to 9,000 RPM and 185 horsepower, a seam-welded chassis, and a stripped interior with red Recaro seats. America never got it for 25 years, and now it's finally legal. Would you drive one?",
+  "voice_speed": 1.15,
   "voice_delay": 0.18,
   "fade_dur": 0.0,
   "transition": "fade",
   "end_hold": 0.0,
   "zoom_strength": 0.06,
-  "sfx1_volume": 0.65,
-  "sfx2_volume": 0.35,
-  "bgm_volume": 0.16,
+  "bgm_volume": 0.0,
   "bgm_start": 0.0,
   "elevenlabs": {
     "enabled": false,
@@ -21,10 +19,49 @@
   },
   "audio": {
     "voice": "",
-    "sfx1": "Aggressive_JDM_4-cyl_#3-1797877223892.mp3",
-    "sfx2": "Aggressive_JDM_4-cyl_#4-1797877223893.mp3",
-    "bgm": "Myuu - Final Boss.mp3"
+    "bgm": ""
   },
+  "sfx_events": [
+    {
+      "file": "sfx1.mp3",
+      "at": "start",
+      "max_dur": 2.4,
+      "volume": 0.55,
+      "fade_out": 0.45
+    },
+    {
+      "file": "sfx4.mp3",
+      "at": "scene:1",
+      "offset": -0.05,
+      "max_dur": 1.3,
+      "volume": 0.45,
+      "fade_out": 0.30
+    },
+    {
+      "file": "sfx2.mp3",
+      "at": "scene:1",
+      "offset": 0.35,
+      "max_dur": 2.4,
+      "volume": 0.32,
+      "fade_out": 0.45
+    },
+    {
+      "file": "sfx3.mp3",
+      "at": "scene:2",
+      "offset": 0.10,
+      "max_dur": 1.0,
+      "volume": 0.50,
+      "fade_out": 0.20
+    },
+    {
+      "file": "sfx5.mp3",
+      "at": "scene:3",
+      "offset": 0.15,
+      "max_dur": 2.2,
+      "volume": 0.42,
+      "fade_out": 0.40
+    }
+  ],
   "safe_zone": {
     "margin_l": 80,
     "margin_r": 80,
@@ -34,55 +71,38 @@
     "poll_y": 820
   },
   "number_map": {
-    "twenty five": "25",
-    "r thirty four": "r34",
-    "s fifteen": "s15",
-    "spec r": "specr",
-    "sr twenty det": "sr20det",
-    "sr twenty d": "sr20det",
-    "sr20d": "sr20det",
-    "sylvia": "silvia",
-    "two hundred fifty": "250",
-    "six speed": "6speed",
-    "one thousand two hundred forty": "1240",
-    "twelve forty": "1240",
-    "u s": "us"
+    "nineteen ninety seven": "1997",
+    "one point six": "16",
+    "e k nine": "ek9",
+    "ek nine": "ek9",
+    "b sixteen b": "b16b",
+    "nine thousand": "9000",
+    "one hundred eighty five": "185",
+    "twenty five": "25"
   },
   "scenes": [
     {
       "image": "Gemini_Generated_Image.jpeg",
-      "weight": 3.05,
+      "weight": 5.5,
       "motion": "zoom_in",
       "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (1).jpeg",
-      "weight": 2.45,
+      "weight": 6.5,
       "motion": "zoom_out",
       "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (2).jpeg",
-      "weight": 6.90,
-      "motion": "zoom_in",
-      "badge": ""
-    },
-    {
-      "image": "Gemini_Generated_Image (3).jpeg",
-      "weight": 2.65,
+      "weight": 5.5,
       "motion": "pan_right",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (4).jpeg",
-      "weight": 4.75,
+      "image": "Gemini_Generated_Image (3).jpeg",
+      "weight": 5.5,
       "motion": "zoom_in",
-      "badge": ""
-    },
-    {
-      "image": "Gemini_Generated_Image (5).jpeg",
-      "weight": 2.95,
-      "motion": "zoom_out",
       "badge": ""
     }
   ],
