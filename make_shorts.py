@@ -19,11 +19,10 @@ VOICE_CACHE_HASH = ASSETS_DIR / "voice_cache.sha256"
 EXPIRING_DEFAULT_ADAM_ID = "pNInz6obpgDQGcFmaJgB"
 
 DEFAULT_SCRIPT_TEXT = (
-    "America banned this JDM legend for 25 years, and it might be better than the R34. "
-    "Nissan built the Silvia S15 Spec-R with a turbocharged SR20DET, nearly 250 horsepower, "
-    "a 6-speed manual, and just 1,240 kilos of rear-wheel-drive balance. "
-    "Because Nissan never crash-tested it for the US, customs blocked it for a quarter century. "
-    "Now it's finally legal. S15 or R34?"
+    "In 1997, Honda built a 1.6-liter Civic that humiliated supercars without a turbo. "
+    "The EK9 Civic Type R packed a hand-ported B16B engine screaming to 9,000 RPM and 185 horsepower, "
+    "a seam-welded chassis, and a stripped interior with red Recaro seats. "
+    "America never got it for 25 years, and now it's finally legal. Would you drive one?"
 )
 
 FPS = 30
@@ -51,17 +50,25 @@ ALLOWED_XFADE = {
 }
 
 DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
+    (("nineteen", "ninety", "seven"), "1997"),
     (("nineteen", "ninety", "nine"), "1999"),
     (("nineteen", "sixty", "four"), "1964"),
     (("nineteen", "eighty", "nine"), "1989"),
     (("twenty", "twenty", "six"), "2026"),
     (("twenty", "twenty", "seven"), "2027"),
+    (("nine", "thousand"), "9000"),
+    (("one", "hundred", "eighty", "five"), "185"),
+    (("eighty", "five"), "85"),
     (("thirty", "four"), "34"),
     (("thirty", "three"), "33"),
     (("thirty", "two"), "32"),
     (("thirty", "five"), "35"),
     (("twenty", "six"), "26"),
     (("twenty", "five"), "25"),
+    (("e", "k", "nine"), "ek9"),
+    (("ek", "nine"), "ek9"),
+    (("b", "sixteen", "b"), "b16b"),
+    (("one", "point", "six"), "16"),
     (("r", "thirty", "four"), "r34"),
     (("r", "thirty", "three"), "r33"),
     (("r", "thirty", "two"), "r32"),
@@ -85,14 +92,14 @@ DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
 def load_config() -> dict:
     cfg = {
         "script_text": DEFAULT_SCRIPT_TEXT,
-        "voice_speed": 1.24,
+        "voice_speed": 1.15,
         "voice_delay": 0.18,
         "fade_dur": 0.0,
         "transition": "fade",
         "end_hold": 0.0,
         "sfx1_volume": 0.65,
         "sfx2_volume": 0.35,
-        "bgm_volume": 0.16,
+        "bgm_volume": 0.0,
         "bgm_start": 0.0,
         "zoom_strength": 0.06,
         "number_map": {},
@@ -106,6 +113,7 @@ def load_config() -> dict:
             },
         },
         "scenes": [],
+        "sfx_events": [],
         "listen_break": None,
         "poll": None,
         "audio": {},
@@ -227,61 +235,22 @@ def find_uploaded_elevenlabs_voice() -> Path | None:
     return None
 
 
-def find_bgm_file(voice_path: Path, cfg_audio: dict) -> Path | None:
-    if cfg_audio.get("bgm"):
-        found = find_file_in_dirs(cfg_audio["bgm"])
+def find_bgm_file(voice_path: Path, cfg_audio: dict, bgm_vol: float) -> Path | None:
+    if bgm_vol <= 0.0:
+        return None
+    if "bgm" in cfg_audio:
+        bgm_name = cfg_audio.get("bgm")
+        if not bgm_name:
+            return None
+        found = find_file_in_dirs(bgm_name)
         if found:
             return found
-        print(
-            f"UYARI: audio.bgm bulunamadı ({cfg_audio['bgm']}); "
-            "yedek arama yapılıyor..."
-        )
+        print(f"UYARI: audio.bgm bulunamadı ({bgm_name}); BGM atlanıyor.")
+        return None
 
     bgm = find_audio("bgm")
     if bgm:
         return bgm
-
-    excluded = {voice_path.resolve()}
-    for key in ("sfx1", "sfx2"):
-        if cfg_audio.get(key):
-            f = find_file_in_dirs(cfg_audio[key])
-            if f:
-                excluded.add(f.resolve())
-
-    sfx_hints = (
-        "sfx1",
-        "sfx2",
-        "whoosh",
-        "impact",
-        "punchy",
-        "cinem",
-        "exhaust",
-        "engine",
-        "twin",
-        "aggressive",
-        "turbo",
-        "rev",
-        "elevenlabs",
-        "voice",
-        "orta",
-    )
-    bgm_hints = ("bgm", "music", "instrumental", "myuu", "neffex", "boss")
-    for d in get_search_dirs():
-        if not d.exists() or not d.is_dir():
-            continue
-        candidates = (
-            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
-        )
-        for f in candidates:
-            if not f.is_file() or f.suffix.lower() not in AUDIO_EXTS:
-                continue
-            if f.resolve() in excluded:
-                continue
-            stem = clean_stem(f, AUDIO_EXTS)
-            if any(h in stem for h in bgm_hints) and not any(
-                s in stem for s in sfx_hints
-            ):
-                return f
     return None
 
 
@@ -392,9 +361,7 @@ def resolve_voice_file(cfg: dict, script_text: str) -> Path:
     )
 
 
-def find_sfx_files(
-    voice_path: Path, bgm_path: Path | None, cfg_audio: dict
-) -> tuple[Path | None, Path | None]:
+def find_sfx_files(cfg_audio: dict) -> tuple[Path | None, Path | None]:
     sfx1 = None
     sfx2 = None
 
@@ -415,6 +382,62 @@ def find_sfx_files(
         sfx2 = find_audio("sfx2")
 
     return sfx1, sfx2
+
+
+def resolve_sfx_events(
+    cfg_events: list[dict],
+    scene_starts: list[float],
+    total_video_dur: float,
+) -> list[dict]:
+    resolved: list[dict] = []
+    n_scenes = len(scene_starts)
+
+    for idx, ev in enumerate(cfg_events):
+        fname = ev.get("file")
+        if not fname:
+            continue
+        path = find_file_in_dirs(fname)
+        if not path:
+            print(f"UYARI: sfx_events[{idx}] bulunamadı ({fname}); atlanıyor.")
+            continue
+
+        at_raw = ev.get("at", 0.0)
+        offset = float(ev.get("offset", 0.0))
+        if isinstance(at_raw, (int, float)):
+            start_t = float(at_raw)
+        else:
+            at_str = str(at_raw).strip().lower()
+            if at_str == "start":
+                start_t = 0.0
+            elif at_str == "end":
+                max_d = float(ev.get("max_dur", 2.0))
+                start_t = max(0.0, total_video_dur - max_d)
+            elif at_str.startswith("scene:"):
+                s_idx = int(at_str.split(":", 1)[1])
+                s_idx = max(0, min(n_scenes - 1, s_idx))
+                start_t = scene_starts[s_idx]
+            else:
+                try:
+                    start_t = float(at_str)
+                except ValueError:
+                    start_t = 0.0
+
+        start_t = max(0.0, min(total_video_dur - 0.15, start_t + offset))
+        raw_dur = get_audio_duration(path)
+        max_dur = float(ev.get("max_dur", raw_dur))
+        dur = max(0.1, min(raw_dur, max_dur, total_video_dur - start_t))
+        fade_out = float(ev.get("fade_out", min(0.35, dur * 0.35)))
+        vol = max(0.0, float(ev.get("volume", 0.45)))
+
+        resolved.append({
+            "path": path,
+            "start": start_t,
+            "dur": dur,
+            "fade_out": max(0.03, min(dur * 0.8, fade_out)),
+            "volume": vol,
+        })
+
+    return resolved
 
 
 def image_sort_key(p: Path) -> tuple[int, str]:
@@ -1193,18 +1216,20 @@ def generate_ass(
 def build_video() -> None:
     cfg = load_config()
     script_text = (cfg.get("script_text") or DEFAULT_SCRIPT_TEXT).strip()
-    voice_speed = float(cfg.get("voice_speed", 1.24))
+    voice_speed = float(cfg.get("voice_speed", 1.15))
     voice_delay = float(cfg.get("voice_delay", 0.18))
     fade_dur = max(0.0, float(cfg.get("fade_dur", 0.0)))
     zoom_strength = max(0.0, min(0.15, float(cfg.get("zoom_strength", 0.06))))
+    bgm_vol = max(0.0, float(cfg.get("bgm_volume", 0.0)))
     poll_cfg = cfg.get("poll")
     end_hold = float(cfg.get("end_hold", 1.2 if poll_cfg else 0.0))
     cfg_audio = cfg.get("audio") or {}
+    cfg_sfx_events = cfg.get("sfx_events") or []
 
     scenes = resolve_scenes(cfg)
     voice = resolve_voice_file(cfg, script_text)
-    bgm = find_bgm_file(voice, cfg_audio)
-    sfx1, sfx2 = find_sfx_files(voice, bgm, cfg_audio)
+    bgm = find_bgm_file(voice, cfg_audio, bgm_vol)
+    sfx1, sfx2 = (None, None) if cfg_sfx_events else find_sfx_files(cfg_audio)
 
     raw_voice_dur = get_audio_duration(voice)
     if raw_voice_dur < 8.0:
@@ -1224,11 +1249,6 @@ def build_video() -> None:
         voice_delay,
     )
     pause_dur = listen_info["pause_dur"] if listen_info else 0.0
-
-    print(
-        f"Ses: {voice} ({raw_voice_dur:.2f}s) | SFX1: {sfx1} | "
-        f"SFX2: {sfx2} | BGM: {bgm} | Listen: {bool(listen_info)}"
-    )
 
     n = len(scenes)
     fade = fade_dur if (n > 1 and fade_dur > 0.01) else 0.0
@@ -1267,9 +1287,18 @@ def build_video() -> None:
             "badge": s["badge"],
         })
 
+    sfx_events = (
+        resolve_sfx_events(cfg_sfx_events, scene_starts, total_video_dur)
+        if cfg_sfx_events
+        else []
+    )
+
     print(
-        f"Sahne: {n} | Ham Ses: {raw_voice_dur:.2f}s | "
-        f"Hız: {voice_speed}x | Final Video: {total_video_dur:.2f}s"
+        f"Ses: {voice} ({raw_voice_dur:.2f}s) | Çoklu SFX: {len(sfx_events)} | "
+        f"BGM: {bgm} | Listen: {bool(listen_info)}"
+    )
+    print(
+        f"Sahne: {n} | Hız: {voice_speed}x | Final Video: {total_video_dur:.2f}s"
     )
 
     words_out: list[dict] = []
@@ -1304,6 +1333,12 @@ def build_video() -> None:
     voice_idx = n
     cmd += ["-i", str(voice)]
     next_idx = voice_idx + 1
+
+    sfx_event_indices: list[tuple[int, dict]] = []
+    for ev in sfx_events:
+        sfx_event_indices.append((next_idx, ev))
+        cmd += ["-i", str(ev["path"])]
+        next_idx += 1
 
     sfx1_idx = None
     if sfx1:
@@ -1439,6 +1474,22 @@ def build_video() -> None:
         )
         mix_labels.append("[a_voice]")
 
+    for k_ev, (ev_idx, ev) in enumerate(sfx_event_indices):
+        dur = ev["dur"]
+        fo_d = ev["fade_out"]
+        fo_st = max(0.0, dur - fo_d)
+        ev_ms = max(0, int(round(ev["start"] * 1000)))
+        vol = ev["volume"]
+        label = f"[a_ev{k_ev}]"
+        filters.append(
+            f"[{ev_idx}:a]{norm_a},atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={fo_st:.3f}:d={fo_d:.3f},volume={vol:.3f},"
+            f"adelay={ev_ms}|{ev_ms},"
+            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
+            f"{label}"
+        )
+        mix_labels.append(label)
+
     if sfx1_idx is not None and sfx1 is not None:
         sfx1_vol = float(cfg.get("sfx1_volume", 0.65))
         sfx1_dur = max(0.1, min(get_audio_duration(sfx1), 2.3))
@@ -1503,7 +1554,6 @@ def build_video() -> None:
         mix_labels.append("[a_sfx2_end]")
 
     if bgm_idx is not None:
-        bgm_vol = float(cfg.get("bgm_volume", 0.16))
         bgm_start = max(0.0, float(cfg.get("bgm_start", 0.0)))
         fade_bgm_d = min(1.2, total_video_dur)
         fade_bgm_st = max(0.0, total_video_dur - fade_bgm_d)
