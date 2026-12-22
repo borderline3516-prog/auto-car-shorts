@@ -23,14 +23,14 @@
   },
   "sfx_events": [
     {
-      "file": "sfx1.mp3",
+      "file": "Raw_close-up_recordi_#2-1797963928202.mp3",
       "at": "start",
       "max_dur": 2.4,
       "volume": 0.55,
       "fade_out": 0.45
     },
     {
-      "file": "sfx4.mp3",
+      "file": "Clean_deep_cinematic_#3-1797964177519.mp3",
       "at": "scene:1",
       "offset": -0.05,
       "max_dur": 1.3,
@@ -38,7 +38,7 @@
       "fade_out": 0.30
     },
     {
-      "file": "sfx2.mp3",
+      "file": "Aggressive_high-revv_#3-1797963979079.mp3",
       "at": "scene:1",
       "offset": 0.35,
       "max_dur": 2.4,
@@ -46,7 +46,7 @@
       "fade_out": 0.45
     },
     {
-      "file": "sfx3.mp3",
+      "file": "Crisp_heavy_metallic_#3-1797964104281.mp3",
       "at": "scene:2",
       "offset": 0.10,
       "max_dur": 1.0,
@@ -54,7 +54,7 @@
       "fade_out": 0.20
     },
     {
-      "file": "sfx5.mp3",
+      "file": "Short_aggressive_nat_#2-1797964231338.mp3",
       "at": "scene:3",
       "offset": 0.15,
       "max_dur": 2.2,
@@ -100,7 +100,7 @@
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (3).jpeg",
+      "image": "Gemini_Generated_Image (6).jpeg",
       "weight": 5.5,
       "motion": "zoom_in",
       "badge": ""
