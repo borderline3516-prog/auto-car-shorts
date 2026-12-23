@@ -23,14 +23,14 @@
   },
   "sfx_events": [
     {
-      "file": "sfx1.mp3",
+      "file": "Raw_close-up_recordi_#3-1798053409475.mp3",
       "at": "start",
       "max_dur": 2.5,
       "volume": 0.52,
       "fade_out": 0.45
     },
     {
-      "file": "sfx2.mp3",
+      "file": "Clean_deep_cinematic_#2-1798053471263.mp3",
       "at": "scene:1",
       "offset": -0.05,
       "max_dur": 1.2,
@@ -38,7 +38,7 @@
       "fade_out": 0.30
     },
     {
-      "file": "sfx3.mp3",
+      "file": "Aggressive.mp3",
       "at": "scene:2",
       "offset": 0.10,
       "max_dur": 2.5,
@@ -46,7 +46,7 @@
       "fade_out": 0.45
     },
     {
-      "file": "sfx4.mp3",
+      "file": "Crisp_heavy_mechanic_#2-1798053573413.mp3",
       "at": "scene:3",
       "offset": 0.05,
       "max_dur": 1.0,
@@ -54,7 +54,7 @@
       "fade_out": 0.20
     },
     {
-      "file": "sfx5.mp3",
+      "file": "Short_raw_clip_of_a__#3-1798053625564.mp3",
       "at": "scene:4",
       "offset": 0.10,
       "max_dur": 2.2,
@@ -72,44 +72,45 @@
   },
   "number_map": {
     "one j z": "1jz",
-    "one j z g t e": "1jz-gte",
+    "one j z g t e": "1jzgte",
     "nineteen ninety six": "1996",
     "two hundred eighty": "280",
-    "five speed": "5-speed"
+    "five speed": "5speed",
+    "u s": "us"
   },
   "scenes": [
     {
-      "image": "id-12b2-3-image.jpg",
+      "image": "Gemini_Generated_Image.jpeg",
       "weight": 3.5,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "E1JlPHgWnT.jpg",
+      "image": "Gemini_Generated_Image (1).jpeg",
       "weight": 3.5,
       "motion": "zoom_out",
       "badge": ""
     },
     {
-      "image": "IpPIoFv8uc.jpg",
+      "image": "Gemini_Generated_Image (2).jpeg",
       "weight": 3.5,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "5172ee-3-copy.jpg",
+      "image": "Gemini_Generated_Image (3).jpeg",
       "weight": 3.5,
       "motion": "pan_right",
       "badge": ""
     },
     {
-      "image": "10087281765341816028.jpg",
+      "image": "Gemini_Generated_Image (4).jpeg",
       "weight": 3.5,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "output_7b1578_0.jpg",
+      "image": "Gemini_Generated_Image (5).jpeg",
       "weight": 3.5,
       "motion": "zoom_out",
       "badge": ""
