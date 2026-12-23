@@ -25,8 +25,8 @@
     {
       "file": "Raw_close-up_recordi_#3-1798053409475.mp3",
       "at": "start",
-      "max_dur": 2.5,
-      "volume": 0.52,
+      "max_dur": 2.4,
+      "volume": 0.50,
       "fade_out": 0.45
     },
     {
@@ -42,13 +42,13 @@
       "at": "scene:2",
       "offset": 0.10,
       "max_dur": 2.5,
-      "volume": 0.40,
+      "volume": 0.34,
       "fade_out": 0.45
     },
     {
       "file": "Crisp_heavy_mechanic_#2-1798053573413.mp3",
       "at": "scene:3",
-      "offset": 0.05,
+      "offset": 0.70,
       "max_dur": 1.0,
       "volume": 0.55,
       "fade_out": 0.20
@@ -56,8 +56,8 @@
     {
       "file": "Short_raw_clip_of_a__#3-1798053625564.mp3",
       "at": "scene:4",
-      "offset": 0.10,
-      "max_dur": 2.2,
+      "offset": 0.05,
+      "max_dur": 2.3,
       "volume": 0.42,
       "fade_out": 0.40
     }
@@ -80,38 +80,38 @@
   },
   "scenes": [
     {
-      "image": "Gemini_Generated_Image.jpeg",
-      "weight": 3.5,
-      "motion": "zoom_in",
-      "badge": ""
-    },
-    {
       "image": "Gemini_Generated_Image (1).jpeg",
-      "weight": 3.5,
-      "motion": "zoom_out",
+      "weight": 3.3,
+      "motion": "zoom_in",
       "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (2).jpeg",
-      "weight": 3.5,
-      "motion": "zoom_in",
+      "weight": 3.9,
+      "motion": "zoom_out",
       "badge": ""
     },
     {
       "image": "Gemini_Generated_Image (3).jpeg",
-      "weight": 3.5,
-      "motion": "pan_right",
-      "badge": ""
-    },
-    {
-      "image": "Gemini_Generated_Image (4).jpeg",
-      "weight": 3.5,
+      "weight": 5.0,
       "motion": "zoom_in",
       "badge": ""
     },
     {
+      "image": "Gemini_Generated_Image (4).jpeg",
+      "weight": 3.4,
+      "motion": "pan_right",
+      "badge": ""
+    },
+    {
       "image": "Gemini_Generated_Image (5).jpeg",
-      "weight": 3.5,
+      "weight": 2.8,
+      "motion": "zoom_in",
+      "badge": ""
+    },
+    {
+      "image": "Gemini_Generated_Image (6).jpeg",
+      "weight": 3.0,
       "motion": "zoom_out",
       "badge": ""
     }
