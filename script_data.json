@@ -1,6 +1,6 @@
 {
-  "script_text": "A 1.6-liter Civic with no turbo embarrassed sports cars, and America never got a single one. For the 1997 EK9 Type R, Honda hand-ported the engine, seam-welded the chassis, and stripped the interior. The result? 185 horsepower screaming past 8,400 RPM, more power per liter than a Ferrari. But Honda thought Americans wouldn't pay sports car money for a loud hatchback, so they kept it in Japan, which is how",
-  "voice_speed": 1.22,
+  "script_text": "Toyota built a four-door Supra disguised as a family sedan, and America never got it. The 1996 Chaser Tourer V packed the turbocharged 1JZ inline-six, 280 horsepower, rear-wheel drive, and a 5-speed manual. It looked like a taxi, yet drifted like a monster. Now it's finally US legal. Chaser or Supra?",
+  "voice_speed": 1.20,
   "voice_delay": 0.12,
   "fade_dur": 0.0,
   "transition": "fade",
@@ -23,42 +23,42 @@
   },
   "sfx_events": [
     {
-      "file": "Raw_close-up_recordi_#2-1797963928202.mp3",
+      "file": "sfx1.mp3",
       "at": "start",
-      "max_dur": 2.2,
-      "volume": 0.48,
+      "max_dur": 2.5,
+      "volume": 0.52,
       "fade_out": 0.45
     },
     {
-      "file": "Clean_deep_cinematic_#3-1797964177519.mp3",
+      "file": "sfx2.mp3",
       "at": "scene:1",
       "offset": -0.05,
       "max_dur": 1.2,
-      "volume": 0.42,
+      "volume": 0.45,
       "fade_out": 0.30
     },
     {
-      "file": "Crisp_heavy_metallic_#3-1797964104281.mp3",
+      "file": "sfx3.mp3",
       "at": "scene:2",
-      "offset": 0.0,
+      "offset": 0.10,
+      "max_dur": 2.5,
+      "volume": 0.40,
+      "fade_out": 0.45
+    },
+    {
+      "file": "sfx4.mp3",
+      "at": "scene:3",
+      "offset": 0.05,
       "max_dur": 1.0,
       "volume": 0.55,
       "fade_out": 0.20
     },
     {
-      "file": "Aggressive_high-revv_#3-1797963979079.mp3",
-      "at": "scene:2",
-      "offset": 0.45,
-      "max_dur": 2.4,
-      "volume": 0.34,
-      "fade_out": 0.45
-    },
-    {
-      "file": "Short_aggressive_nat_#2-1797964231338.mp3",
-      "at": "scene:3",
-      "offset": 0.05,
-      "max_dur": 2.0,
-      "volume": 0.38,
+      "file": "sfx5.mp3",
+      "at": "scene:4",
+      "offset": 0.10,
+      "max_dur": 2.2,
+      "volume": 0.42,
       "fade_out": 0.40
     }
   ],
@@ -71,37 +71,47 @@
     "poll_y": 820
   },
   "number_map": {
-    "one point six": "16",
-    "nineteen ninety seven": "1997",
-    "e k nine": "ek9",
-    "ek nine": "ek9",
-    "one hundred eighty five": "185",
-    "eight thousand four hundred": "8400",
-    "eighty four hundred": "8400"
+    "one j z": "1jz",
+    "one j z g t e": "1jz-gte",
+    "nineteen ninety six": "1996",
+    "two hundred eighty": "280",
+    "five speed": "5-speed"
   },
   "scenes": [
     {
-      "image": "Gemini_Generated_Image (6).jpeg",
-      "weight": 6.6,
+      "image": "id-12b2-3-image.jpg",
+      "weight": 3.5,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image.jpeg",
-      "weight": 7.9,
+      "image": "E1JlPHgWnT.jpg",
+      "weight": 3.5,
       "motion": "zoom_out",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (1).jpeg",
-      "weight": 7.6,
+      "image": "IpPIoFv8uc.jpg",
+      "weight": 3.5,
+      "motion": "zoom_in",
+      "badge": ""
+    },
+    {
+      "image": "5172ee-3-copy.jpg",
+      "weight": 3.5,
       "motion": "pan_right",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (2).jpeg",
-      "weight": 7.7,
+      "image": "10087281765341816028.jpg",
+      "weight": 3.5,
       "motion": "zoom_in",
+      "badge": ""
+    },
+    {
+      "image": "output_7b1578_0.jpg",
+      "weight": 3.5,
+      "motion": "zoom_out",
       "badge": ""
     }
   ],
