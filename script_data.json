@@ -1,5 +1,5 @@
 {
-  "script_text": "Toyota built a four-door Supra disguised as a family sedan, and America never got it. The 1996 Chaser Tourer V packed the turbocharged 1JZ inline-six, 280 horsepower, rear-wheel drive, and a 5-speed manual. It looked like a taxi, yet drifted like a monster. Now it's finally US legal. Chaser or Supra?",
+  "script_text": "Honda built a secret V6 supercar that embarrassed Ferrari, and America never got one. The 2002 NSX-R weighed just 1,270 kilos, packed a hand-balanced 3.2-liter VTEC screaming to 8,000 RPM. Just listen. With 140 less horsepower, it matched a Ferrari 360 Challenge Stradale around the Nurburgring, which is how",
   "voice_speed": 1.20,
   "voice_delay": 0.12,
   "fade_dur": 0.0,
@@ -23,45 +23,43 @@
   },
   "sfx_events": [
     {
-      "file": "Raw_close-up_recordi_#3-1798053409475.mp3",
+      "file": "sfx1.mp3",
       "at": "start",
-      "max_dur": 2.4,
-      "volume": 0.50,
+      "max_dur": 2.3,
+      "volume": 0.48,
       "fade_out": 0.45
     },
     {
-      "file": "Clean_deep_cinematic_#2-1798053471263.mp3",
+      "file": "sfx2.mp3",
       "at": "scene:1",
       "offset": -0.05,
-      "max_dur": 1.2,
+      "max_dur": 1.1,
       "volume": 0.45,
       "fade_out": 0.30
     },
     {
-      "file": "Aggressive.mp3",
-      "at": "scene:2",
-      "offset": 0.10,
-      "max_dur": 2.5,
-      "volume": 0.34,
-      "fade_out": 0.45
-    },
-    {
-      "file": "Crisp_heavy_mechanic_#2-1798053573413.mp3",
-      "at": "scene:3",
-      "offset": 0.70,
+      "file": "sfx3.mp3",
+      "at": "scene:4",
+      "offset": 0.15,
       "max_dur": 1.0,
       "volume": 0.55,
       "fade_out": 0.20
     },
     {
-      "file": "Short_raw_clip_of_a__#3-1798053625564.mp3",
-      "at": "scene:4",
+      "file": "sfx5.mp3",
+      "at": "scene:5",
       "offset": 0.05,
-      "max_dur": 2.3,
-      "volume": 0.42,
-      "fade_out": 0.40
+      "max_dur": 2.2,
+      "volume": 0.36,
+      "fade_out": 0.45
     }
   ],
+  "listen_break": {
+    "after_word": "listen",
+    "duration": 1.6,
+    "sfx": "sfx4.mp3",
+    "label": "LISTEN."
+  },
   "safe_zone": {
     "margin_l": 80,
     "margin_r": 80,
@@ -71,51 +69,62 @@
     "poll_y": 820
   },
   "number_map": {
-    "one j z": "1jz",
-    "one j z g t e": "1jzgte",
-    "nineteen ninety six": "1996",
-    "two hundred eighty": "280",
-    "five speed": "5speed",
-    "u s": "us"
+    "v six": "v6",
+    "two thousand two": "2002",
+    "twenty oh two": "2002",
+    "n s x r": "nsxr",
+    "nsx r": "nsxr",
+    "one thousand two hundred seventy": "1270",
+    "twelve seventy": "1270",
+    "three point two": "32",
+    "eight thousand": "8000",
+    "one hundred forty": "140",
+    "three sixty": "360",
+    "three hundred sixty": "360"
   },
   "scenes": [
     {
-      "image": "Gemini_Generated_Image (1).jpeg",
-      "weight": 3.3,
+      "image": "nsx1.jpg",
+      "weight": 1.6,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (2).jpeg",
-      "weight": 3.9,
+      "image": "nsx2.jpg",
+      "weight": 2.6,
       "motion": "zoom_out",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (3).jpeg",
-      "weight": 5.0,
+      "image": "nsx3.jpg",
+      "weight": 2.7,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (4).jpeg",
-      "weight": 3.4,
+      "image": "nsx4.jpg",
+      "weight": 3.1,
+      "motion": "zoom_out",
+      "badge": ""
+    },
+    {
+      "image": "nsx5.jpg",
+      "weight": 2.9,
       "motion": "pan_right",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (5).jpeg",
-      "weight": 2.8,
+      "image": "nsx6.jpg",
+      "weight": 3.8,
       "motion": "zoom_in",
       "badge": ""
     },
     {
-      "image": "Gemini_Generated_Image (6).jpeg",
-      "weight": 3.0,
+      "image": "nsx7.jpg",
+      "weight": 2.3,
       "motion": "zoom_out",
       "badge": ""
     }
   ],
-  "listen_break": null,
   "poll": null
 }
