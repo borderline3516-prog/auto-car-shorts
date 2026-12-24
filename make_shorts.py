@@ -52,12 +52,18 @@ ALLOWED_XFADE = {
 DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
     (("nineteen", "ninety", "seven"), "1997"),
     (("nineteen", "ninety", "nine"), "1999"),
+    (("nineteen", "ninety", "six"), "1996"),
     (("nineteen", "sixty", "four"), "1964"),
     (("nineteen", "eighty", "nine"), "1989"),
+    (("two", "thousand", "two"), "2002"),
     (("twenty", "twenty", "six"), "2026"),
     (("twenty", "twenty", "seven"), "2027"),
     (("nine", "thousand"), "9000"),
+    (("eight", "thousand"), "8000"),
     (("one", "hundred", "eighty", "five"), "185"),
+    (("two", "hundred", "eighty"), "280"),
+    (("one", "hundred", "forty"), "140"),
+    (("three", "sixty"), "360"),
     (("eighty", "five"), "85"),
     (("thirty", "four"), "34"),
     (("thirty", "three"), "33"),
@@ -69,6 +75,7 @@ DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
     (("ek", "nine"), "ek9"),
     (("b", "sixteen", "b"), "b16b"),
     (("one", "point", "six"), "16"),
+    (("three", "point", "two"), "32"),
     (("r", "thirty", "four"), "r34"),
     (("r", "thirty", "three"), "r33"),
     (("r", "thirty", "two"), "r32"),
@@ -85,6 +92,7 @@ DEFAULT_NUMBER_PATTERNS: list[tuple[tuple[str, ...], str]] = [
     (("v", "twelve"), "v12"),
     (("v", "ten"), "v10"),
     (("v", "eight"), "v8"),
+    (("v", "six"), "v6"),
     (("f", "one"), "f1"),
 ]
 
@@ -166,7 +174,7 @@ def list_existing_assets() -> list[str]:
     return files if files else ["(assets klasörü boş)"]
 
 
-def find_file_in_dirs(filename: str) -> Path | None:
+def find_file_in_dirs(filename: str, allow_prefix: bool = True) -> Path | None:
     if not filename:
         return None
     cand = Path(filename)
@@ -194,11 +202,12 @@ def find_file_in_dirs(filename: str) -> Path | None:
                 continue
             if target_stem and clean_stem(f, valid_exts) == target_stem:
                 return f
-        for f in candidates:
-            if not f.is_file() or f.suffix.lower() not in valid_exts:
-                continue
-            if target_stem and clean_stem(f, valid_exts).startswith(target_stem):
-                return f
+        if allow_prefix:
+            for f in candidates:
+                if not f.is_file() or f.suffix.lower() not in valid_exts:
+                    continue
+                if target_stem and clean_stem(f, valid_exts).startswith(target_stem):
+                    return f
     return None
 
 
@@ -232,6 +241,88 @@ def find_uploaded_elevenlabs_voice() -> Path | None:
     if matches:
         matches.sort(key=lambda p: p.name.lower())
         return matches[-1]
+    return None
+
+
+def list_ordered_sfx_candidates(
+    voice_path: Path | None, bgm_path: Path | None
+) -> list[Path]:
+    excluded: set[Path] = set()
+    for p in (voice_path, bgm_path):
+        if p is not None:
+            try:
+                excluded.add(p.resolve())
+            except OSError:
+                excluded.add(p)
+
+    pool: list[Path] = []
+    for d in get_search_dirs():
+        if not d.exists() or not d.is_dir():
+            continue
+        candidates = (
+            sorted(d.rglob("*")) if d == ASSETS_DIR else sorted(d.iterdir())
+        )
+        for f in candidates:
+            if not f.is_file() or f.suffix.lower() not in AUDIO_EXTS:
+                continue
+            try:
+                rf = f.resolve()
+            except OSError:
+                rf = f
+            if rf in excluded:
+                continue
+            low = f.name.lower()
+            stem = clean_stem(f, AUDIO_EXTS)
+            if low.startswith("elevenlabs") or stem in {"voice", "orta", "bgm"}:
+                continue
+            pool.append(f)
+        if pool:
+            break
+
+    def sfx_sort_key(p: Path) -> tuple[int, int, str]:
+        stem = clean_stem(p, AUDIO_EXTS)
+        ts = re.search(r"(\d{10,14})$", stem)
+        if ts:
+            return (0, int(ts.group(1)), p.name.lower())
+        m_sfx = re.match(r"^sfx[_\-\s]?(\d+)$", stem)
+        if m_sfx:
+            return (1, int(m_sfx.group(1)), p.name.lower())
+        lead = re.match(r"^(\d+)", stem)
+        if lead:
+            return (2, int(lead.group(1)), p.name.lower())
+        return (3, 0, p.name.lower())
+
+    pool.sort(key=sfx_sort_key)
+    return pool
+
+
+def resolve_sfx_file(
+    filename: str,
+    ordered_sfx: list[Path],
+    fallback_idx: int | None = None,
+) -> Path | None:
+    if not filename:
+        return None
+    direct = find_file_in_dirs(filename, allow_prefix=True)
+    if direct:
+        return direct
+
+    stem = clean_stem(Path(filename), AUDIO_EXTS)
+    m = re.match(r"^sfx[:_\-\s]?(\d+)$", stem)
+    if m and ordered_sfx:
+        slot = int(m.group(1)) - 1
+        if 0 <= slot < len(ordered_sfx):
+            chosen = ordered_sfx[slot]
+            print(f"Otomatik SFX eşleşmesi: {filename} -> {chosen.name}")
+            return chosen
+
+    if fallback_idx is not None and 0 <= fallback_idx < len(ordered_sfx):
+        chosen = ordered_sfx[fallback_idx]
+        print(
+            f"Otomatik SFX eşleşmesi (#{fallback_idx + 1}): "
+            f"{filename} -> {chosen.name}"
+        )
+        return chosen
     return None
 
 
@@ -388,6 +479,7 @@ def resolve_sfx_events(
     cfg_events: list[dict],
     scene_starts: list[float],
     total_video_dur: float,
+    ordered_sfx: list[Path],
 ) -> list[dict]:
     resolved: list[dict] = []
     n_scenes = len(scene_starts)
@@ -396,7 +488,7 @@ def resolve_sfx_events(
         fname = ev.get("file")
         if not fname:
             continue
-        path = find_file_in_dirs(fname)
+        path = resolve_sfx_file(fname, ordered_sfx, fallback_idx=idx)
         if not path:
             print(f"UYARI: sfx_events[{idx}] bulunamadı ({fname}); atlanıyor.")
             continue
@@ -442,6 +534,9 @@ def resolve_sfx_events(
 
 def image_sort_key(p: Path) -> tuple[int, str]:
     stem = clean_stem(p, IMAGE_EXTS)
+    paren = re.search(r"\((\d+)\)$", stem)
+    if paren:
+        return (int(paren.group(1)), p.name.lower())
     lead = re.match(r"^(\d+)", stem)
     if lead:
         return (int(lead.group(1)), p.name.lower())
@@ -464,9 +559,11 @@ def find_numbered_images() -> list[Path]:
         ]
         if images:
             images.sort(key=image_sort_key)
-            print("Kullanılacak fotoğraflar:", [img.name for img in images])
             return images
-    raise FileNotFoundError("assets/ klasöründe hiç görsel bulunamadı!")
+    raise FileNotFoundError(
+        "assets/ klasöründe hiç görsel bulunamadı! "
+        f"Mevcut dosyalar: {list_existing_assets()}"
+    )
 
 
 def build_collage_image(paths: list[Path], out_path: Path) -> Path:
@@ -510,9 +607,10 @@ def build_collage_image(paths: list[Path], out_path: Path) -> Path:
 def resolve_scenes(cfg: dict) -> list[dict]:
     cfg_scenes = cfg.get("scenes") or []
     default_tr = cfg.get("transition") or "fade"
+    auto_images = find_numbered_images()
 
     if not cfg_scenes:
-        imgs = find_numbered_images()
+        print("Kullanılacak fotoğraflar:", [img.name for img in auto_images])
         return [
             {
                 "path": img,
@@ -521,36 +619,41 @@ def resolve_scenes(cfg: dict) -> list[dict]:
                 "badge": None,
                 "transition": default_tr,
             }
-            for img in imgs
+            for img in auto_images
         ]
 
     resolved = []
+    auto_cursor = 0
     for idx, item in enumerate(cfg_scenes):
         if item.get("collage"):
             c_paths = []
             for cname in item["collage"]:
-                found = find_file_in_dirs(cname)
+                found = find_file_in_dirs(cname, allow_prefix=False)
                 if not found:
-                    raise FileNotFoundError(
-                        f"Kolaj görseli bulunamadı: {cname} | "
-                        f"mevcut dosyalar: {list_existing_assets()}"
-                    )
+                    found = auto_images[auto_cursor % len(auto_images)]
+                    print(f"Otomatik kolaj görseli: {cname} -> {found.name}")
+                auto_cursor += 1
                 c_paths.append(found)
             out_img = BUILD_CACHE_DIR / f"collage_{idx}.png"
             build_collage_image(c_paths, out_img)
             img_path = out_img
         else:
-            fname = item.get("image")
-            if not fname:
-                raise ValueError(f"Sahne {idx} içinde image veya collage yok.")
-            found = find_file_in_dirs(fname)
+            fname = str(item.get("image") or "").strip()
+            found = None
+            if fname and fname.lower() != "auto":
+                found = find_file_in_dirs(fname, allow_prefix=False)
             if not found and item.get("fallback_image"):
-                found = find_file_in_dirs(item["fallback_image"])
-            if not found:
-                raise FileNotFoundError(
-                    f"Görsel bulunamadı: {fname} | "
-                    f"mevcut dosyalar: {list_existing_assets()}"
+                found = find_file_in_dirs(
+                    str(item["fallback_image"]), allow_prefix=False
                 )
+            if not found:
+                found = auto_images[auto_cursor % len(auto_images)]
+                if fname and fname.lower() != "auto":
+                    print(
+                        f"Otomatik görsel eşleşmesi (Sahne {idx + 1}): "
+                        f"{fname} -> {found.name}"
+                    )
+            auto_cursor += 1
             img_path = found
 
         resolved.append({
@@ -977,11 +1080,16 @@ def resolve_listen_break(
     raw_voice_dur: float,
     voice_speed: float,
     voice_delay: float,
+    ordered_sfx: list[Path],
 ) -> dict | None:
     if not cfg_lb:
         return None
     sfx_name = cfg_lb.get("sfx")
-    sfx_path = find_file_in_dirs(sfx_name) if sfx_name else None
+    sfx_path = (
+        resolve_sfx_file(str(sfx_name), ordered_sfx)
+        if sfx_name
+        else None
+    )
     if not sfx_path:
         print(f"Listen molası SFX bulunamadı ({sfx_name}); mola atlanıyor.")
         return None
@@ -1229,6 +1337,12 @@ def build_video() -> None:
     scenes = resolve_scenes(cfg)
     voice = resolve_voice_file(cfg, script_text)
     bgm = find_bgm_file(voice, cfg_audio, bgm_vol)
+    ordered_sfx = list_ordered_sfx_candidates(voice, bgm)
+    if ordered_sfx:
+        print(
+            f"Bulunan SFX sırası ({len(ordered_sfx)}): "
+            f"{[p.name for p in ordered_sfx]}"
+        )
     sfx1, sfx2 = (None, None) if cfg_sfx_events else find_sfx_files(cfg_audio)
 
     raw_voice_dur = get_audio_duration(voice)
@@ -1247,6 +1361,7 @@ def build_video() -> None:
         raw_voice_dur,
         voice_speed,
         voice_delay,
+        ordered_sfx,
     )
     pause_dur = listen_info["pause_dur"] if listen_info else 0.0
 
@@ -1288,7 +1403,7 @@ def build_video() -> None:
         })
 
     sfx_events = (
-        resolve_sfx_events(cfg_sfx_events, scene_starts, total_video_dur)
+        resolve_sfx_events(cfg_sfx_events, scene_starts, total_video_dur, ordered_sfx)
         if cfg_sfx_events
         else []
     )
