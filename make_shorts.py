@@ -1449,6 +1449,12 @@ def build_video() -> None:
     cmd += ["-i", str(voice)]
     next_idx = voice_idx + 1
 
+    voice2_idx = None
+    if listen_info and listen_info["is_mid"]:
+        voice2_idx = next_idx
+        cmd += ["-i", str(voice)]
+        next_idx += 1
+
     sfx_event_indices: list[tuple[int, dict]] = []
     for ev in sfx_events:
         sfx_event_indices.append((next_idx, ev))
@@ -1559,27 +1565,44 @@ def build_video() -> None:
     atempo_chain = build_atempo_chain(voice_speed)
     mix_labels: list[str] = []
 
-    if listen_info and listen_info["is_mid"]:
+    if listen_info and listen_info["is_mid"] and voice2_idx is not None:
         split_out = listen_info["split_out"]
-        d1_ms = max(0, int(round(voice_delay * 1000)))
-        d2_ms = max(0, int(round(listen_info["pause_end"] * 1000)))
         f_out_st = max(0.0, split_out - 0.04)
+        concat_parts: list[str] = []
+        if voice_delay > 0.005:
+            filters.append(
+                f"anullsrc=r=44100:cl=stereo,"
+                f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"atrim=0:{voice_delay:.3f},asetpts=PTS-STARTPTS[a_vlead]"
+            )
+            concat_parts.append("[a_vlead]")
         filters.append(
-            f"[{voice_idx}:a]{norm_a},{atempo_chain},asplit=2[va_raw1][va_raw2]"
+            f"[{voice_idx}:a]{norm_a},{atempo_chain},"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"atrim=0:{split_out:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={f_out_st:.3f}:d=0.04[a_v1]"
         )
+        concat_parts.append("[a_v1]")
         filters.append(
-            f"[va_raw1]atrim=0:{split_out:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={f_out_st:.3f}:d=0.04,adelay={d1_ms}|{d1_ms},"
+            f"anullsrc=r=44100:cl=stereo,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"atrim=0:{pause_dur:.3f},asetpts=PTS-STARTPTS[a_vgap]"
+        )
+        concat_parts.append("[a_vgap]")
+        filters.append(
+            f"[{voice2_idx}:a]{norm_a},{atempo_chain},"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"atrim=start={split_out:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d=0.03[a_v2]"
+        )
+        concat_parts.append("[a_v2]")
+        filters.append(
+            f"{''.join(concat_parts)}"
+            f"concat=n={len(concat_parts)}:v=0:a=1,"
             f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
-            "[a_voice1]"
+            "[a_voice]"
         )
-        filters.append(
-            f"[va_raw2]atrim=start={split_out:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d=0.03,adelay={d2_ms}|{d2_ms},"
-            f"apad=whole_dur={total_video_dur:.3f},atrim=0:{total_video_dur:.3f}"
-            "[a_voice2]"
-        )
-        mix_labels.extend(["[a_voice1]", "[a_voice2]"])
+        mix_labels.append("[a_voice]")
     else:
         d_ms = max(0, int(round(voice_delay * 1000)))
         filters.append(
